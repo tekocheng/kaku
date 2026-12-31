@@ -1,8 +1,13 @@
 package com.dev.kaku.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,17 +20,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -47,29 +60,44 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dev.kaku.BuildConfig
 import com.dev.kaku.data.model.BootImageInspection
 import com.dev.kaku.data.model.RebootTarget
+import com.dev.kaku.data.model.UpdateChannel
 import com.dev.kaku.data.parser.ReleaseParser
 
-private val TAB_LABELS = listOf("Slots", "Releases", "Actions", "Settings")
+private val TAB_LABELS = listOf("Flash", "Releases", "Actions", "Settings")
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KakuRoot(
     state: KakuUiState,
     vm: KakuViewModel,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var showUpdatesSheet by remember { mutableStateOf(false) }
+    var showRebootSheet by remember { mutableStateOf(false) }
+
     LaunchedEffect(state.noticeMessage) {
         val msg = state.noticeMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         vm.clearNotice()
     }
+
+    val hasActiveRun = state.runs.any {
+        it.status == "queued" || it.status == "in_progress" || it.status == "waiting"
+    }
+    val latestRunFailed = !hasActiveRun && state.runs.firstOrNull()?.let {
+        it.conclusion == "failure" || it.conclusion == "timed_out"
+    } == true
+    val hasAppUpdate = state.updateInfo?.isUpdateAvailable == true
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -86,28 +114,29 @@ fun KakuRoot(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f),
                 ) {
                     KakuMonogram()
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Kaku",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                         val subtitle = when (state.selectedTab) {
                             0 -> if (state.device.codename != "unknown") {
-                                "${state.device.codename} | ${if (state.device.hasRoot) state.device.rootLabel else "No root"}"
+                                "${state.device.codename} · ${if (state.device.hasRoot) state.device.rootLabel else "No root"}"
                             } else "Kernel flasher"
                             1, 2 -> state.repo
-                            else -> "Repository and updates"
+                            else -> "v${BuildConfig.VERSION_NAME}"
                         }
                         Text(
                             text = subtitle,
@@ -118,50 +147,66 @@ fun KakuRoot(
                         )
                     }
                 }
-                if (state.selectedTab != 3) {
-                    IconButton(
-                        onClick = {
-                            when (state.selectedTab) {
-                                0 -> vm.refreshDevice()
-                                1 -> vm.refreshReleases()
-                                2 -> vm.refreshActions()
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh current view",
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showUpdatesSheet = true }) {
+                        BadgedBox(
+                            badge = {
+                                if (hasAppUpdate) {
+                                    Badge(containerColor = MaterialTheme.colorScheme.primary)
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = if (hasAppUpdate) "App updates, update available" else "App updates",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (state.device.hasRoot) {
+                        IconButton(onClick = { showRebootSheet = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.PowerSettingsNew,
+                                contentDescription = "Reboot options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (state.selectedTab != 3) {
+                        IconButton(
+                            onClick = {
+                                when (state.selectedTab) {
+                                    0 -> vm.refreshDevice()
+                                    1 -> vm.refreshReleases()
+                                    2 -> vm.refreshActions()
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh current view",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
-
-            val hasActiveRun = state.runs.any {
-                it.status == "queued" || it.status == "in_progress" || it.status == "waiting"
-            }
-            val latestRunFailed = !hasActiveRun && state.runs.firstOrNull()?.let {
-                it.conclusion == "failure" || it.conclusion == "timed_out"
-            } == true
-            val hasAppUpdate = state.updateInfo?.isUpdateAvailable == true
 
             PrimaryTabRow(
                 selectedTabIndex = state.selectedTab,
                 containerColor = MaterialTheme.colorScheme.background,
             ) {
                 TAB_LABELS.forEachIndexed { idx, label ->
-                    val dotColor = when (idx) {
-                        2 -> when {
+                    val dotColor = if (idx == 2) {
+                        when {
                             hasActiveRun -> MaterialTheme.colorScheme.primary
                             latestRunFailed -> MaterialTheme.colorScheme.error
                             else -> null
                         }
-                        3 -> if (hasAppUpdate) MaterialTheme.colorScheme.primary else null
-                        else -> null
-                    }
+                    } else null
                     val tabA11y = when {
                         idx == 2 && hasActiveRun -> "$label, active run"
                         idx == 2 && latestRunFailed -> "$label, latest run failed"
-                        idx == 3 && hasAppUpdate -> "$label, update available"
                         else -> label
                     }
                     Tab(
@@ -176,6 +221,7 @@ fun KakuRoot(
                                 Text(
                                     text = label,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     fontWeight = if (state.selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                                 if (dotColor != null) {
@@ -190,15 +236,35 @@ fun KakuRoot(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
             when (state.selectedTab) {
                 0 -> SlotsTab(state = state, vm = vm)
                 1 -> ReleasesTab(state = state, vm = vm)
                 2 -> ActionsTab(state = state, vm = vm)
-                3 -> SettingsTab(state = state, vm = vm)
+                3 -> SettingsTab(
+                    state = state,
+                    vm = vm,
+                    onOpenUpdates = { showUpdatesSheet = true },
+                )
             }
         }
+    }
+
+    if (showUpdatesSheet) {
+        UpdatesSheet(
+            state = state,
+            vm = vm,
+            onDismiss = { showUpdatesSheet = false },
+        )
+    }
+
+    if (showRebootSheet) {
+        RebootSheet(
+            onDismiss = { showRebootSheet = false },
+            onSelect = { target ->
+                showRebootSheet = false
+                vm.requestReboot(target)
+            },
+        )
     }
 
     state.pendingConfirm?.let { confirm ->
@@ -236,11 +302,219 @@ fun KakuRoot(
 }
 
 @Composable
+internal fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
+internal fun MenuRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (trailing != null) {
+            trailing()
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun UpdatesSheet(
+    state: KakuUiState,
+    vm: KakuViewModel,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column {
+                Text("App updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "Installed: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Release channel", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    UpdateChannel.entries.forEach { ch ->
+                        FilterChip(
+                            selected = state.updateChannel == ch,
+                            onClick = { vm.setUpdateChannel(ch) },
+                            label = { Text(ch.label) },
+                        )
+                    }
+                }
+                Text(
+                    state.updateChannel.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (state.updateChecking || state.updateDownloading) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            state.updateError?.let { err ->
+                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            state.updateInfo?.let { info ->
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                when {
+                    info.isUpdateAvailable -> {
+                        val kind = if (info.isPrerelease) "CI pre-release" else "Stable"
+                        val hasSha = info.expectedSha256.length == 64
+                        Text(
+                            "v${info.latestVersion} ($kind, ${ReleaseParser.formatSizeCompact(info.apkSizeBytes)})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (!hasSha) {
+                            Text(
+                                "SHA-256 checksum missing for this release; install disabled.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Button(
+                            onClick = { vm.downloadAndInstallUpdate(info) },
+                            enabled = !state.updateDownloading && hasSha,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (state.updateDownloading) "Downloading..." else "Install update")
+                        }
+                    }
+                    info.isNewerTagWithoutApk -> {
+                        Text(
+                            "Tag v${info.latestVersion} exists without an APK asset yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    else -> {
+                        Text(
+                            "Up to date on ${state.updateChannel.label} (v${info.latestVersion}).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { vm.checkAppUpdate() },
+                    enabled = !state.updateChecking,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(if (state.updateChecking) "Checking..." else "Check now")
+                }
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/tekocheng/kaku/releases")),
+                            )
+                        }
+                    },
+                ) {
+                    Text("Releases page")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RebootSheet(
+    onDismiss: () -> Unit,
+    onSelect: (RebootTarget) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+            Text(
+                "Reboot device",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            RebootTarget.entries.forEachIndexed { idx, target ->
+                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                MenuRow(
+                    title = target.label,
+                    subtitle = when (target) {
+                        RebootTarget.SYSTEM -> "Normal reboot"
+                        RebootTarget.RECOVERY -> "Boot into recovery mode"
+                        RebootTarget.BOOTLOADER -> "Fastboot bootloader mode"
+                        RebootTarget.FASTBOOTD -> "Userspace fastbootd"
+                    },
+                    onClick = { onSelect(target) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun KakuMonogram() {
     val arcColor = MaterialTheme.colorScheme.primary
     val coreColor = MaterialTheme.colorScheme.onBackground
     val sealColor = Color(0xFFD14B3A)
-    Canvas(modifier = Modifier.size(34.dp)) {
+    Canvas(modifier = Modifier.size(30.dp)) {
         val w = size.width
         val stroke = w * 0.085f
         drawArc(
@@ -335,10 +609,7 @@ private fun ConfirmActionDialog(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Text(body, style = MaterialTheme.typography.bodyMedium)
                 if (pending is PendingConfirm.DeleteRelease) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(

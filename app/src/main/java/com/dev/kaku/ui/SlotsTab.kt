@@ -2,6 +2,7 @@ package com.dev.kaku.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -13,12 +14,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,17 +37,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dev.kaku.data.flash.FlashEngine
-import com.dev.kaku.data.model.RebootTarget
-import com.dev.kaku.data.model.SlotBootStatus
-import com.dev.kaku.data.model.SlotPartitionInfo
 import com.dev.kaku.data.parser.ReleaseParser
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SlotsTab(
     state: KakuUiState,
@@ -53,7 +57,12 @@ fun SlotsTab(
         mutableStateOf(if (slots.activeSlot == "_a" || slots.activeSlot == "_b") slots.activeSlot else "")
     }
     var rawPartTarget by remember { mutableStateOf("boot") }
-    val backupSelection = remember { mutableStateListOf("boot", "dtbo", "vbmeta") }
+    var showRawSheet by remember { mutableStateOf(false) }
+    var showBackupsSheet by remember { mutableStateOf(false) }
+    var showSlotsSheet by remember { mutableStateOf(false) }
+    var sheetSlot by remember(slots.activeSlot) {
+        mutableStateOf(if (slots.activeSlot == "_b") "_b" else "_a")
+    }
 
     val pickAk3Launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.stagePickedZipForFlash(uri)
@@ -62,294 +71,504 @@ fun SlotsTab(
         if (uri != null) vm.stagePickedImageForInspect(uri)
     }
     val pickRawImgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.preparePickedImageForFlash(uri, targetSlot, rawPartTarget)
+        if (uri != null) {
+            showRawSheet = false
+            vm.preparePickedImageForFlash(uri, targetSlot, rawPartTarget)
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .verticalScroll(rememberScrollState()),
     ) {
         if (state.deviceLoading) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Text(
-                "Reading device slots, partitions, and root state...",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
         state.deviceError?.let { err ->
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Device check failed", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                    Text(err, style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = vm::refreshDevice) { Text("Retry check") }
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    TextButton(onClick = vm::refreshDevice) { Text("Retry") }
                 }
             }
         }
 
-        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(dev.model, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    listOf(
-                        dev.codename,
-                        "Android ${dev.androidVersion}",
-                        dev.romDisplay.takeIf { it.isNotBlank() },
-                    ).filterNotNull().joinToString(" | "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (dev.unameRelease.isNotBlank()) {
-                    Text(
-                        dev.unameRelease,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        // Single tonal device header keeps slot state and kernel identity scannable without card borders.
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Active slot: ${if (dev.activeSlot == "none") "Non-A/B" else dev.activeSlot}", style = MaterialTheme.typography.bodySmall)
-                    Text("Root: ${dev.rootLabel}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                }
-                if (dev.selinux.isNotBlank()) {
-                    Text("SELinux: ${dev.selinux}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (!dev.hasRoot) {
                     Text(
-                        "Partition flashing, backups, and slot switching require root. Releases and Actions remain available.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = dev.model,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    Text(
+                        text = if (dev.activeSlot == "none") "Non-A/B" else "Slot ${dev.activeSlot}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Text(
+                    text = listOfNotNull(
+                        dev.codename,
+                        "Android ${dev.androidVersion}",
+                        dev.romDisplay.takeIf { it.isNotBlank() },
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (dev.unameRelease.isNotBlank()) {
+                    Text(
+                        text = dev.unameRelease,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = if (dev.hasRoot) {
+                        listOfNotNull(dev.rootLabel, dev.selinux.takeIf { it.isNotBlank() }).joinToString(" · ")
+                    } else {
+                        "No root access. Releases and Actions remain available."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (dev.hasRoot && slots.isAbDevice) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf("_a", "_b").forEach { slot ->
+                            val isActive = slots.activeSlot == slot
+                            val isNext = slots.nextBootSlot == slot
+                            val bootable = slots.statusForSlot(slot)?.bootable
+                            val meta = when {
+                                isActive && isNext -> "Active"
+                                isNext -> "Next boot"
+                                isActive -> "Current"
+                                bootable == false -> "Unbootable"
+                                bootable == true -> "Bootable"
+                                else -> "Ready"
+                            }
+                            Surface(
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        sheetSlot = slot
+                                        showSlotsSheet = true
+                                    },
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                                    Text(
+                                        "Slot $slot",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        meta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isActive) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Flash and inspect", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { pickAk3Launcher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                        enabled = dev.hasRoot,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Flash AK3 ZIP")
-                    }
-                    OutlinedButton(
-                        onClick = { pickInspectLauncher.launch(arrayOf("*/*")) },
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text("Inspect .img")
-                    }
-                }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = { pickAk3Launcher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                enabled = dev.hasRoot,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Flash AK3 ZIP")
+            }
+            OutlinedButton(
+                onClick = { pickInspectLauncher.launch(arrayOf("*/*")) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("Inspect .img")
+            }
+        }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        SectionLabel("Tools")
 
-                Text(
-                    "Raw partition image flash",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                )
+        val partCount = if (slots.isAbDevice) {
+            slots.partitionsForSlot(slots.activeSlot).size + slots.commonPartitions.size
+        } else {
+            slots.commonPartitions.size
+        }
+
+        MenuRow(
+            title = "Raw partition flash",
+            subtitle = if (dev.hasRoot) "Target: $rawPartTarget$targetSlot (boot, dtbo, vbmeta, ...)" else "Requires root",
+            onClick = { if (dev.hasRoot) showRawSheet = true else vm.notifyUser("Partition flashing requires root.") },
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        MenuRow(
+            title = "Backups and restore",
+            subtitle = when {
+                !dev.hasRoot -> "Requires root"
+                state.backups.isEmpty() -> "No backups saved yet"
+                else -> "${state.backups.size} saved in ${FlashEngine.sanitizeCodename(dev.codename)}-kernel-backup"
+            },
+            onClick = { if (dev.hasRoot) showBackupsSheet = true else vm.notifyUser("Backups require root.") },
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        MenuRow(
+            title = "Partitions and slot switch",
+            subtitle = when {
+                !dev.hasRoot -> "Requires root"
+                partCount == 0 -> "No partitions probed yet"
+                else -> "$partCount partitions detected"
+            },
+            onClick = { if (dev.hasRoot) showSlotsSheet = true else vm.notifyUser("Slot inspection requires root.") },
+        )
+    }
+
+    if (showRawSheet) {
+        RawFlashSheet(
+            isAbDevice = slots.isAbDevice,
+            rawPartTarget = rawPartTarget,
+            targetSlot = targetSlot,
+            onSelectPart = { rawPartTarget = it },
+            onSelectSlot = { targetSlot = it },
+            onPickImage = { pickRawImgLauncher.launch(arrayOf("*/*")) },
+            onDismiss = { showRawSheet = false },
+        )
+    }
+
+    if (showBackupsSheet) {
+        BackupsSheet(
+            codename = dev.codename,
+            targetSlot = targetSlot,
+            rawPartTarget = rawPartTarget,
+            backups = state.backups,
+            onBackup = { parts ->
+                showBackupsSheet = false
+                vm.executeBackup(targetSlot, parts)
+            },
+            onRestore = { entry ->
+                showBackupsSheet = false
+                vm.requestBackupRestore(entry, targetSlot, rawPartTarget)
+            },
+            onDismiss = { showBackupsSheet = false },
+        )
+    }
+
+    if (showSlotsSheet) {
+        SlotDetailSheet(
+            slots = slots,
+            selectedSlot = sheetSlot,
+            onSelectSlot = { sheetSlot = it },
+            onSwitchSlot = { slot ->
+                showSlotsSheet = false
+                vm.requestSlotSwitch(slot)
+            },
+            onDismiss = { showSlotsSheet = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun RawFlashSheet(
+    isAbDevice: Boolean,
+    rawPartTarget: String,
+    targetSlot: String,
+    onSelectPart: (String) -> Unit,
+    onSelectSlot: (String) -> Unit,
+    onPickImage: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("Raw partition flash", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Partition", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FlashEngine.ALLOWED_PARTITIONS.forEach { part ->
                         FilterChip(
                             selected = rawPartTarget == part,
-                            onClick = { rawPartTarget = part },
+                            onClick = { onSelectPart(part) },
                             label = { Text(part) },
                         )
                     }
                 }
-                if (slots.isAbDevice) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("_a", "_b").forEach { s ->
-                            FilterChip(
+            }
+            if (isAbDevice) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Slot", style = MaterialTheme.typography.labelLarge)
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        listOf("_a", "_b").forEachIndexed { idx, s ->
+                            SegmentedButton(
                                 selected = targetSlot == s,
-                                onClick = { targetSlot = s },
-                                label = { Text("Slot $s") },
-                            )
+                                onClick = { onSelectSlot(s) },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                            ) {
+                                Text("Slot $s")
+                            }
                         }
                     }
                 }
-                OutlinedButton(
-                    onClick = { pickRawImgLauncher.launch(arrayOf("*/*")) },
-                    enabled = dev.hasRoot,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Pick .img for $rawPartTarget$targetSlot")
-                }
+            }
+            Button(
+                onClick = onPickImage,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Pick .img for $rawPartTarget$targetSlot")
             }
         }
+    }
+}
 
-        if (dev.hasRoot && slots.isAbDevice) {
-            listOf("_a", "_b").forEach { slot ->
-                SlotCard(
-                    slot = slot,
-                    isActive = slots.activeSlot == slot,
-                    isNextBoot = slots.nextBootSlot == slot,
-                    status = slots.statusForSlot(slot),
-                    partitions = slots.partitionsForSlot(slot),
-                    canSwitch = slots.bootctlAvailable && slots.nextBootSlot != slot && slots.statusForSlot(slot)?.bootable != false,
-                    onSwitch = { vm.requestSlotSwitch(slot) },
-                )
-            }
-        }
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun BackupsSheet(
+    codename: String,
+    targetSlot: String,
+    rawPartTarget: String,
+    backups: List<com.dev.kaku.data.model.BackupEntry>,
+    onBackup: (List<String>) -> Unit,
+    onRestore: (com.dev.kaku.data.model.BackupEntry) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var mode by remember { mutableStateOf(0) }
+    val backupSelection = remember { mutableStateListOf("boot", "dtbo", "vbmeta") }
 
-        if (dev.hasRoot && slots.commonPartitions.isNotEmpty()) {
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Unslotted partitions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    slots.commonPartitions.forEach { p ->
-                        Text(
-                            "${p.name}: ${ReleaseParser.formatSizeCompact(p.sizeBytes)}",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        )
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Backups and restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                listOf("Saved (${backups.size})", "New backup").forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        selected = mode == idx,
+                        onClick = { mode = idx },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                    ) {
+                        Text(label)
                     }
                 }
             }
-        }
 
-        if (dev.hasRoot) {
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Backup partitions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            if (mode == 0) {
+                if (backups.isEmpty()) {
                     Text(
-                        "Saves .img files to /sdcard/${FlashEngine.sanitizeCodename(dev.codename)}-kernel-backup/",
+                        "No backups found yet. Switch to New backup to save boot and dtbo first.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FlashEngine.ALLOWED_PARTITIONS.forEach { part ->
-                            val selected = part in backupSelection
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    if (selected) backupSelection.remove(part) else backupSelection.add(part)
-                                },
-                                label = { Text(part) },
-                            )
+                } else {
+                    val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
+                    backups.forEachIndexed { idx, entry ->
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    entry.name,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    "${ReleaseParser.formatSizeCompact(entry.sizeBytes)} · ${fmt.format(Date(entry.lastModifiedMs))}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { onRestore(entry) }) {
+                                Text("Restore")
+                            }
                         }
                     }
-                    Button(
-                        onClick = { vm.executeBackup(targetSlot, backupSelection.toList()) },
-                        enabled = backupSelection.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Back up selected (${backupSelection.size})")
-                    }
                 }
-            }
-
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Saved backups", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    if (state.backups.isEmpty()) {
-                        Text(
-                            "No backups found yet. Back up boot and dtbo before flashing a new kernel.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            } else {
+                Text(
+                    "Saves to /sdcard/${FlashEngine.sanitizeCodename(codename)}-kernel-backup/" +
+                        if (targetSlot.isNotBlank()) " (slot $targetSlot)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlashEngine.ALLOWED_PARTITIONS.forEach { part ->
+                        val selected = part in backupSelection
+                        FilterChip(
+                            selected = selected,
+                            onClick = { if (selected) backupSelection.remove(part) else backupSelection.add(part) },
+                            label = { Text(part) },
                         )
-                    } else {
-                        val fmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
-                        state.backups.forEachIndexed { idx, entry ->
-                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        entry.name,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                                    )
-                                    Text(
-                                        "${ReleaseParser.formatSizeCompact(entry.sizeBytes)} | ${fmt.format(Date(entry.lastModifiedMs))}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { vm.requestBackupRestore(entry, targetSlot, rawPartTarget) },
-                                ) {
-                                    Text("Restore")
-                                }
-                            }
-                        }
                     }
                 }
-            }
-
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Reboot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RebootTarget.entries.forEach { target ->
-                            OutlinedButton(onClick = { vm.requestReboot(target) }) {
-                                Text(target.label)
-                            }
-                        }
-                    }
+                Button(
+                    onClick = { onBackup(backupSelection.toList()) },
+                    enabled = backupSelection.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Back up selected (${backupSelection.size})")
+                }
+                if (rawPartTarget.isNotBlank() && backups.any { it.guessedPartition.isBlank() && !it.isZip }) {
+                    Text(
+                        "Manual restore fallback partition: $rawPartTarget",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SlotCard(
-    slot: String,
-    isActive: Boolean,
-    isNextBoot: Boolean,
-    status: SlotBootStatus?,
-    partitions: List<SlotPartitionInfo>,
-    canSwitch: Boolean,
-    onSwitch: () -> Unit,
+private fun SlotDetailSheet(
+    slots: com.dev.kaku.data.model.SlotSnapshot,
+    selectedSlot: String,
+    onSelectSlot: (String) -> Unit,
+    onSwitchSlot: (String) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Partitions and slots", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (slots.isAbDevice) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    listOf("_a", "_b").forEachIndexed { idx, s ->
+                        SegmentedButton(
+                            selected = selectedSlot == s,
+                            onClick = { onSelectSlot(s) },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                        ) {
+                            Text("Slot $s")
+                        }
+                    }
+                }
+                val status = slots.statusForSlot(selectedSlot)
                 val flags = buildList {
-                    if (isActive) add("Active")
-                    if (isNextBoot && !isActive) add("Next boot")
+                    if (slots.activeSlot == selectedSlot) add("Active")
+                    if (slots.nextBootSlot == selectedSlot) add("Next boot")
                     when (status?.bootable) {
                         true -> add("Bootable")
                         false -> add("Unbootable")
                         null -> {}
                     }
                     if (status?.successful == true) add("Successful")
-                }.joinToString(" | ")
-                Column {
-                    Text("Slot $slot", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    if (flags.isNotBlank()) {
-                        Text(flags, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }.joinToString(" · ")
+                if (flags.isNotBlank()) {
+                    Text(flags, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val parts = slots.partitionsForSlot(selectedSlot)
+                if (parts.isEmpty()) {
+                    Text("No slotted partitions detected on $selectedSlot.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    parts.forEachIndexed { idx, p ->
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("${p.name}$selectedSlot", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                            Text(ReleaseParser.formatSizeCompact(p.sizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
+                val canSwitch = slots.bootctlAvailable &&
+                    slots.nextBootSlot != selectedSlot &&
+                    status?.bootable != false
                 if (canSwitch) {
-                    OutlinedButton(onClick = onSwitch) { Text("Set active") }
+                    Button(
+                        onClick = { onSwitchSlot(selectedSlot) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Set slot $selectedSlot active")
+                    }
                 }
             }
-            if (partitions.isEmpty()) {
-                Text(
-                    "No matching partitions detected on this slot.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                partitions.forEach { p ->
-                    Text(
-                        "${p.name}$slot: ${ReleaseParser.formatSizeCompact(p.sizeBytes)}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    )
+            if (slots.commonPartitions.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Unslotted partitions", style = MaterialTheme.typography.labelLarge)
+                slots.commonPartitions.forEach { p ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(p.name, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+                        Text(ReleaseParser.formatSizeCompact(p.sizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }

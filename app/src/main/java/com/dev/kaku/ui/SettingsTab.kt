@@ -6,24 +6,22 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,26 +34,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dev.kaku.BuildConfig
 import com.dev.kaku.data.model.NotifyMode
 import com.dev.kaku.data.model.ThemePreference
-import com.dev.kaku.data.model.UpdateChannel
 import com.dev.kaku.data.notify.WorkflowNotifier
-import com.dev.kaku.data.parser.ReleaseParser
 import com.dev.kaku.data.storage.KakuStore
 
-@OptIn(ExperimentalLayoutApi::class)
+private enum class SettingsModal { NONE, REPO, PAT, WORKFLOW_NOTIF, UPDATE_NOTIF, THEME }
+
 @Composable
 fun SettingsTab(
     state: KakuUiState,
     vm: KakuViewModel,
+    onOpenUpdates: () -> Unit,
 ) {
     val context = LocalContext.current
-    var repoDraft by remember(state.repo) { mutableStateOf(state.repo) }
-    var patDraft by remember { mutableStateOf("") }
+    var activeModal by remember { mutableStateOf(SettingsModal.NONE) }
     var pendingPermTarget by rememberSaveable { mutableStateOf<String?>(null) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -93,246 +89,272 @@ fun SettingsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(bottom = 16.dp),
     ) {
-        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("GitHub repository", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                OutlinedTextField(
-                    value = repoDraft,
-                    onValueChange = { repoDraft = it },
-                    label = { Text("owner/repo") },
-                    placeholder = { Text(KakuStore.DEFAULT_REPO) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = { vm.saveRepo(repoDraft) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Save repository")
-                }
-            }
+        SectionLabel("GitHub")
+        MenuRow(
+            title = "Repository",
+            subtitle = state.repo,
+            onClick = { activeModal = SettingsModal.REPO },
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        MenuRow(
+            title = "Access token (PAT)",
+            subtitle = if (state.hasPat) "Saved in Android Keystore" else "Not set (read-only)",
+            onClick = { activeModal = SettingsModal.PAT },
+        )
+
+        SectionLabel("Notifications")
+        MenuRow(
+            title = "Workflow alerts",
+            subtitle = state.workflowNotifyMode.label,
+            onClick = { activeModal = SettingsModal.WORKFLOW_NOTIF },
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        MenuRow(
+            title = "App update alerts",
+            subtitle = state.updateNotifyMode.label,
+            onClick = { activeModal = SettingsModal.UPDATE_NOTIF },
+        )
+
+        SectionLabel("Appearance")
+        MenuRow(
+            title = "Theme",
+            subtitle = state.themePreference.label,
+            onClick = { activeModal = SettingsModal.THEME },
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            MenuRow(
+                title = "Dynamic color",
+                subtitle = "Match wallpaper colors",
+                onClick = { vm.setDynamicColor(!state.dynamicColor) },
+                trailing = {
+                    Switch(
+                        checked = state.dynamicColor,
+                        onCheckedChange = vm::setDynamicColor,
+                    )
+                },
+            )
         }
 
-        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("GitHub access token", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    if (state.hasPat) {
-                        "Stored with Android Keystore AES-256-GCM encryption. Grant Contents: Read & write to delete releases."
-                    } else {
-                        "Optional for public reads. Required for Actions (Actions: Read & write) and deleting releases (Contents: Read & write)."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = patDraft,
-                    onValueChange = { patDraft = it },
-                    label = { Text("Fine-grained PAT") },
-                    placeholder = { Text("github_pat_...") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionLabel("App")
+        val updateSubtitle = when {
+            state.updateInfo?.isUpdateAvailable == true ->
+                "Update available: v${state.updateInfo.latestVersion} (${state.updateChannel.label})"
+            else -> "v${BuildConfig.VERSION_NAME} · ${state.updateChannel.label} channel"
+        }
+        MenuRow(
+            title = "Updates",
+            subtitle = updateSubtitle,
+            onClick = onOpenUpdates,
+        )
+        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        MenuRow(
+            title = "Web hub",
+            subtitle = "tekocheng.github.io/kernel-builder",
+            onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://tekocheng.github.io/kernel-builder/")),
+                    )
+                }
+            },
+        )
+    }
+
+    when (activeModal) {
+        SettingsModal.NONE -> {}
+        SettingsModal.REPO -> {
+            var repoDraft by remember(state.repo) { mutableStateOf(state.repo) }
+            AlertDialog(
+                onDismissRequest = { activeModal = SettingsModal.NONE },
+                title = { Text("GitHub repository") },
+                text = {
+                    OutlinedTextField(
+                        value = repoDraft,
+                        onValueChange = { repoDraft = it },
+                        label = { Text("owner/repo") },
+                        placeholder = { Text(KakuStore.DEFAULT_REPO) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                },
+                dismissButton = {
+                    TextButton(onClick = { activeModal = SettingsModal.NONE }) { Text("Cancel") }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            vm.saveRepo(repoDraft)
+                            activeModal = SettingsModal.NONE
+                        },
+                    ) { Text("Save") }
+                },
+            )
+        }
+        SettingsModal.PAT -> {
+            var patDraft by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { activeModal = SettingsModal.NONE },
+                title = { Text("GitHub access token") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Stored with Android Keystore AES-256-GCM. Grant Actions: Read & write for workflows, and Contents: Read & write to delete releases.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedTextField(
+                            value = patDraft,
+                            onValueChange = { patDraft = it },
+                            label = { Text("Fine-grained PAT") },
+                            placeholder = { Text("github_pat_...") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (state.hasPat) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = vm::testSavedPat, enabled = !state.tokenChecking) {
+                                    Text(if (state.tokenChecking) "Testing..." else "Test")
+                                }
+                                TextButton(onClick = { vm.savePat("") }) {
+                                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                        state.tokenStatus?.let { status ->
+                            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { activeModal = SettingsModal.NONE }) { Text("Close") }
+                },
+                confirmButton = {
                     Button(
                         onClick = {
                             vm.savePat(patDraft)
                             patDraft = ""
                         },
                         enabled = patDraft.isNotBlank(),
-                    ) {
-                        Text("Save token")
-                    }
-                    if (state.hasPat) {
-                        OutlinedButton(onClick = vm::testSavedPat, enabled = !state.tokenChecking) {
-                            Text(if (state.tokenChecking) "Testing..." else "Test token")
-                        }
-                        TextButton(onClick = { vm.savePat("") }) {
-                            Text("Clear token")
-                        }
-                    }
-                }
-                state.tokenStatus?.let { status ->
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+                    ) { Text("Save") }
+                },
+            )
         }
-
-        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Workflow notifications", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    when (state.workflowNotifyMode) {
+        SettingsModal.WORKFLOW_NOTIF -> {
+            NotifyModeDialog(
+                title = "Workflow alerts",
+                selected = state.workflowNotifyMode,
+                descriptionOf = { mode ->
+                    when (mode) {
                         NotifyMode.OFF -> "Do not post workflow completion notifications."
                         NotifyMode.FOREGROUND -> "Notify while Kaku is open and runs are active."
-                        NotifyMode.ALWAYS -> "Notify in foreground and check in background via WorkManager."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NotifyMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = state.workflowNotifyMode == mode,
-                            onClick = {
-                                runWithNotificationPermission("WF", mode) { vm.setWorkflowNotifyMode(mode) }
-                            },
-                            label = { Text(mode.label) },
-                        )
+                        NotifyMode.ALWAYS -> "Foreground alerts plus 15-minute WorkManager checks."
                     }
-                }
-            }
+                },
+                onSelect = { mode ->
+                    activeModal = SettingsModal.NONE
+                    runWithNotificationPermission("WF", mode) { vm.setWorkflowNotifyMode(mode) }
+                },
+                onDismiss = { activeModal = SettingsModal.NONE },
+            )
         }
-
-        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Appearance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemePreference.entries.forEach { mode ->
-                        FilterChip(
-                            selected = state.themePreference == mode,
-                            onClick = { vm.setThemePreference(mode) },
-                            label = { Text(mode.label) },
-                        )
-                    }
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Dynamic color", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Use wallpaper colors on Android 12 or newer.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = state.dynamicColor,
-                            onCheckedChange = vm::setDynamicColor,
-                        )
-                    }
-                }
-            }
-        }
-
-        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Updates and links", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Kaku v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("Update channel", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    state.updateChannel.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UpdateChannel.entries.forEach { ch ->
-                        FilterChip(
-                            selected = state.updateChannel == ch,
-                            onClick = { vm.setUpdateChannel(ch) },
-                            label = { Text(ch.label) },
-                        )
-                    }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text("Update notifications", style = MaterialTheme.typography.labelLarge)
-                Text(
-                    when (state.updateNotifyMode) {
+        SettingsModal.UPDATE_NOTIF -> {
+            NotifyModeDialog(
+                title = "App update alerts",
+                selected = state.updateNotifyMode,
+                descriptionOf = { mode ->
+                    when (mode) {
                         NotifyMode.OFF -> "Do not post app update notifications."
-                        NotifyMode.FOREGROUND -> "Check when Kaku opens and notify if an update is found."
-                        NotifyMode.ALWAYS -> "Check when Kaku opens and every 6 hours via WorkManager."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NotifyMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = state.updateNotifyMode == mode,
-                            onClick = {
-                                runWithNotificationPermission("UP", mode) { vm.setUpdateNotifyMode(mode) }
-                            },
-                            label = { Text(mode.label) },
-                        )
+                        NotifyMode.FOREGROUND -> "Check when Kaku opens."
+                        NotifyMode.ALWAYS -> "Check on launch and every 6 hours via WorkManager."
                     }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                if (state.updateChecking || state.updateDownloading) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                state.updateError?.let { err ->
-                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-                state.updateInfo?.let { info ->
-                    when {
-                        info.isUpdateAvailable -> {
-                            val kind = if (info.isPrerelease) "CI pre-release" else "Stable"
-                            val hasSha = info.expectedSha256.length == 64
-                            Text(
-                                "Update available: v${info.latestVersion} ($kind, ${ReleaseParser.formatSizeCompact(info.apkSizeBytes)})",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            if (!hasSha) {
-                                Text(
-                                    "SHA-256 checksum missing for this release; install disabled.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            Button(
-                                onClick = { vm.downloadAndInstallUpdate(info) },
-                                enabled = !state.updateDownloading && hasSha,
+                },
+                onSelect = { mode ->
+                    activeModal = SettingsModal.NONE
+                    runWithNotificationPermission("UP", mode) { vm.setUpdateNotifyMode(mode) }
+                },
+                onDismiss = { activeModal = SettingsModal.NONE },
+            )
+        }
+        SettingsModal.THEME -> {
+            AlertDialog(
+                onDismissRequest = { activeModal = SettingsModal.NONE },
+                title = { Text("Theme") },
+                text = {
+                    Column {
+                        ThemePreference.entries.forEach { mode ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        vm.setThemePreference(mode)
+                                        activeModal = SettingsModal.NONE
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(if (state.updateDownloading) "Downloading..." else "Install update")
-                            }
-                        }
-                        info.isNewerTagWithoutApk -> {
-                            Text(
-                                "Tag v${info.latestVersion} exists without an APK asset yet.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        else -> {
-                            Text(
-                                "You are up to date on ${state.updateChannel.label} (v${info.latestVersion}).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.checkAppUpdate() }, enabled = !state.updateChecking) {
-                        Text(if (state.updateChecking) "Checking..." else "Check for updates")
-                    }
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://tekocheng.github.io/kernel-builder/")),
+                                RadioButton(
+                                    selected = state.themePreference == mode,
+                                    onClick = {
+                                        vm.setThemePreference(mode)
+                                        activeModal = SettingsModal.NONE
+                                    },
                                 )
+                                Text(mode.label, style = MaterialTheme.typography.bodyMedium)
                             }
-                        },
-                    ) {
-                        Text("Open web hub")
+                        }
                     }
-                }
-            }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeModal = SettingsModal.NONE }) { Text("Close") }
+                },
+            )
         }
     }
+}
+
+@Composable
+private fun NotifyModeDialog(
+    title: String,
+    selected: NotifyMode,
+    descriptionOf: (NotifyMode) -> String,
+    onSelect: (NotifyMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                NotifyMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(mode) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        RadioButton(
+                            selected = selected == mode,
+                            onClick = { onSelect(mode) },
+                        )
+                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                            Text(mode.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                descriptionOf(mode),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
 }

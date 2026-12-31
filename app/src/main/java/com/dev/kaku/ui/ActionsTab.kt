@@ -2,6 +2,8 @@ package com.dev.kaku.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,25 +16,37 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dev.kaku.data.model.WorkflowDefinition
 import com.dev.kaku.data.model.WorkflowInputType
@@ -50,7 +65,7 @@ import com.dev.kaku.data.model.WorkflowJobSummary
 import com.dev.kaku.data.model.WorkflowRunSummary
 import com.dev.kaku.data.parser.WorkflowSchemaParser
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActionsTab(
     state: KakuUiState,
@@ -62,6 +77,9 @@ fun ActionsTab(
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(raw))) }
         }
     }
+    var section by remember { mutableStateOf(0) }
+    var selectedRunId by remember { mutableStateOf<Long?>(null) }
+
     val categories = remember(state.workflows) {
         val present = state.workflows.map { it.category }.toSet()
         listOf("All") + WorkflowSchemaParser.WORKFLOW_CATEGORIES.drop(1).filter { it in present }
@@ -70,157 +88,252 @@ fun ActionsTab(
         if (state.workflowCategoryFilter == "All") state.workflows
         else state.workflows.filter { it.category == state.workflowCategoryFilter }
     }
+    val selectedRun = remember(selectedRunId, state.runs) {
+        selectedRunId?.let { id -> state.runs.firstOrNull { it.id == id } }
+    }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Column(
-                modifier = Modifier.padding(top = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (!state.hasPat) {
-                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Read-only mode", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Add a fine-grained GitHub PAT (Actions: Read & write, Contents: Read) in Settings to dispatch, cancel, or rerun workflows.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                listOf("Runs (${state.runs.size})", "Workflows (${state.workflows.size})").forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        selected = section == idx,
+                        onClick = { section = idx },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = 2),
+                    ) {
+                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (state.actionsLoading) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (!state.hasPat) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
-                        "Loading workflows and recent runs from ${state.repo}...",
+                        "Read-only mode. Add a GitHub PAT in Settings to trigger, cancel, or rerun.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
             }
-        }
-
-        item {
-            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Workflows (${filteredWorkflows.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    state.workflowsError?.let { err ->
-                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        OutlinedButton(onClick = vm::refreshActions) { Text("Retry workflows") }
-                    }
-                    if (state.workflows.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            categories.forEach { cat ->
-                                FilterChip(
-                                    selected = state.workflowCategoryFilter == cat,
-                                    onClick = { vm.setWorkflowCategoryFilter(cat) },
-                                    label = { Text(cat) },
-                                )
-                            }
-                        }
-                        filteredWorkflows.forEachIndexed { idx, wf ->
-                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(wf.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    Text(
-                                        "${wf.fileName} | ${wf.category}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    if (wf.htmlUrl.startsWith("https://github.com/")) {
-                                        TextButton(onClick = { openUrl(wf.htmlUrl) }) {
-                                            Text("Open")
-                                        }
-                                    }
-                                    TextButton(onClick = { vm.openWorkflowDispatch(wf) }) {
-                                        Text(if (state.hasPat) "Run" else "Inspect")
-                                    }
-                                }
-                            }
-                        }
-                    } else if (!state.actionsLoading && state.workflowsError == null) {
-                        Text(
-                            "No active workflows found for ${state.repo}.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (section == 1 && state.workflows.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = state.workflowCategoryFilter == cat,
+                            onClick = { vm.setWorkflowCategoryFilter(cat) },
+                            label = { Text(cat) },
                         )
                     }
                 }
             }
         }
 
-        item {
-            Text(
-                "Recent runs (${state.runs.size})",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 4.dp),
-            )
+        if (state.actionsLoading) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
-        state.runsError?.let { err ->
-            item {
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+        if (section == 0) {
+            when {
+                !state.runsError.isNullOrBlank() -> {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Could not load recent runs", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                        Text(err, style = MaterialTheme.typography.bodySmall)
+                        Text(state.runsError, style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(onClick = vm::refreshActions) { Text("Retry runs") }
+                    }
+                }
+                !state.actionsLoading && state.runs.isEmpty() -> {
+                    Text(
+                        "No workflow runs returned yet for ${state.repo}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp),
+                    )
+                }
+                else -> {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(state.runs, key = { it.id }) { run ->
+                            RunRow(
+                                run = run,
+                                onClick = { selectedRunId = run.id },
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                        item { Spacer(Modifier.padding(bottom = 12.dp)) }
+                    }
+                }
+            }
+        } else {
+            when {
+                !state.workflowsError.isNullOrBlank() -> {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Could not load workflows", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                        Text(state.workflowsError, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = vm::refreshActions) { Text("Retry workflows") }
+                    }
+                }
+                !state.actionsLoading && filteredWorkflows.isEmpty() -> {
+                    Text(
+                        "No active workflows found for this filter.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp),
+                    )
+                }
+                else -> {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(filteredWorkflows, key = { it.fileName }) { wf ->
+                            WorkflowRow(
+                                wf = wf,
+                                hasPat = state.hasPat,
+                                onOpenDispatch = { vm.openWorkflowDispatch(wf) },
+                                onOpenUrl = openUrl,
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                        item { Spacer(Modifier.padding(bottom = 12.dp)) }
                     }
                 }
             }
         }
+    }
 
-        if (!state.actionsLoading && state.runsError == null && state.runs.isEmpty()) {
-            item {
-                Text(
-                    "No workflow runs returned yet for ${state.repo}.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            items(state.runs, key = { it.id }) { run ->
-                RunCard(
-                    run = run,
-                    hasPat = state.hasPat,
-                    jobs = state.jobsByRunId[run.id],
-                    loadingJobs = state.loadingJobsRunId == run.id,
-                    onLoadJobs = { vm.loadJobsForRun(run.id) },
-                    onOpenUrl = openUrl,
-                    onCancel = { vm.cancelRun(run.id) },
-                    onRerun = { failedOnly -> vm.rerunRun(run.id, failedOnly) },
-                )
-            }
-        }
-
-        item { Spacer(Modifier.padding(bottom = 12.dp)) }
+    selectedRun?.let { run ->
+        RunDetailSheet(
+            run = run,
+            hasPat = state.hasPat,
+            jobs = state.jobsByRunId[run.id],
+            loadingJobs = state.loadingJobsRunId == run.id,
+            onLoadJobs = { vm.loadJobsForRun(run.id) },
+            onOpenUrl = openUrl,
+            onCancel = { vm.cancelRun(run.id) },
+            onRerun = { failedOnly -> vm.rerunRun(run.id, failedOnly) },
+            onDismiss = { selectedRunId = null },
+        )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RunCard(
+private fun RunRow(
+    run: WorkflowRunSummary,
+    onClick: () -> Unit,
+) {
+    val active = run.status == "queued" || run.status == "in_progress" || run.status == "waiting"
+    val isFailure = run.conclusion == "failure" || run.conclusion == "timed_out" || run.conclusion == "cancelled"
+    val dotColor = when {
+        active -> MaterialTheme.colorScheme.primary
+        isFailure -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.outline
+    }
+    val outcome = if (run.conclusion.isNullOrBlank()) run.status else run.conclusion
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(dotColor, CircleShape),
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = run.displayTitle.ifBlank { run.name },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "#${run.runNumber} · ${run.headBranch} · ${run.headSha.take(7)} · ${run.event}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = outcome,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun WorkflowRow(
+    wf: WorkflowDefinition,
+    hasPat: Boolean,
+    onOpenDispatch: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenDispatch)
+            .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(
+                wf.displayName,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "${wf.fileName} · ${wf.category}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (wf.htmlUrl.startsWith("https://github.com/")) {
+                IconButton(onClick = { onOpenUrl(wf.htmlUrl) }) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInBrowser,
+                        contentDescription = "Open ${wf.displayName} on GitHub",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            TextButton(onClick = onOpenDispatch) {
+                Text(if (hasPat) "Run" else "Inspect")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun RunDetailSheet(
     run: WorkflowRunSummary,
     hasPat: Boolean,
     jobs: List<WorkflowJobSummary>?,
@@ -229,31 +342,40 @@ private fun RunCard(
     onOpenUrl: (String) -> Unit,
     onCancel: () -> Unit,
     onRerun: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
 ) {
+    LaunchedEffect(run.id) {
+        if (jobs == null && !loadingJobs) onLoadJobs()
+    }
     val active = run.status == "queued" || run.status == "in_progress" || run.status == "waiting"
-    val outcomeLabel = if (run.conclusion.isNullOrBlank()) run.status else "${run.status} / ${run.conclusion}"
     val isFailure = run.conclusion == "failure" || run.conclusion == "timed_out" || run.conclusion == "cancelled"
+    val outcomeLabel = if (run.conclusion.isNullOrBlank()) run.status else "${run.status} / ${run.conclusion}"
 
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(run.displayTitle.ifBlank { run.name }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = outcomeLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (isFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "#${run.runNumber} | ${run.headBranch} | ${run.headSha.take(7)} | ${run.event}",
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(run.displayTitle.ifBlank { run.name }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    outcomeLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isFailure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    "#${run.runNumber} · ${run.headBranch} · ${run.headSha.take(7)} · ${run.event}",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onLoadJobs, enabled = !loadingJobs) {
-                    Text(if (loadingJobs) "Loading..." else if (jobs == null) "View jobs" else "Refresh jobs")
-                }
                 if (run.htmlUrl.startsWith("https://github.com/")) {
-                    TextButton(onClick = { onOpenUrl(run.htmlUrl) }) { Text("Open logs") }
+                    OutlinedButton(onClick = { onOpenUrl(run.htmlUrl) }) { Text("Open logs") }
                 }
                 if (hasPat && active) {
                     TextButton(onClick = onCancel) { Text("Cancel") }
@@ -264,14 +386,23 @@ private fun RunCard(
                     }
                     TextButton(onClick = { onRerun(false) }) { Text("Rerun all") }
                 }
+                TextButton(onClick = onLoadJobs, enabled = !loadingJobs) {
+                    Text(if (loadingJobs) "Loading..." else "Refresh jobs")
+                }
             }
 
-            jobs?.let { list ->
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                if (list.isEmpty()) {
-                    Text("No jobs reported for this run.", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    list.forEachIndexed { idx, job ->
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            when {
+                loadingJobs && jobs == null -> {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text("Loading jobs and steps...", style = MaterialTheme.typography.bodySmall)
+                }
+                jobs.isNullOrEmpty() -> {
+                    Text("No jobs reported for this run.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                else -> {
+                    jobs.forEachIndexed { idx, job ->
                         if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         val jobOutcome = job.conclusion ?: job.status
                         val jobFailed = job.conclusion == "failure" || job.conclusion == "timed_out"
@@ -282,7 +413,7 @@ private fun RunCard(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    "${job.name}: $jobOutcome",
+                                    "${job.name} · $jobOutcome",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (jobFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
@@ -338,7 +469,7 @@ fun WorkflowDispatchDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    "${workflow.fileName} | ${workflow.category}",
+                    "${workflow.fileName} · ${workflow.category}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
