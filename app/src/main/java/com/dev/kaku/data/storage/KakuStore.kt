@@ -1,0 +1,130 @@
+package com.dev.kaku.data.storage
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import com.dev.kaku.data.model.ThemePreference
+import com.dev.kaku.data.network.GitHubClient
+import java.security.KeyStore
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+class KakuStore(context: Context) {
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val vaultPrefs: SharedPreferences =
+        appContext.getSharedPreferences(VAULT_PREFS_NAME, Context.MODE_PRIVATE)
+    private val vaultLock = Any()
+
+    fun getTargetRepo(): String {
+        val raw = prefs.getString(KEY_TARGET_REPO, DEFAULT_REPO).orEmpty().trim()
+        return if (GitHubClient.isValidRepoSlug(raw)) raw else DEFAULT_REPO
+    }
+
+    fun setTargetRepo(repo: String): Boolean {
+        val clean = repo.trim().removeSuffix("/").removeSuffix(".git")
+        if (!GitHubClient.isValidRepoSlug(clean)) return false
+        prefs.edit().putString(KEY_TARGET_REPO, clean).apply()
+        return true
+    }
+
+    fun getThemePreference(): ThemePreference {
+        val raw = prefs.getString(KEY_THEME_MODE, ThemePreference.SYSTEM.name).orEmpty()
+        return ThemePreference.entries.firstOrNull { it.name == raw } ?: ThemePreference.SYSTEM
+    }
+
+    fun setThemePreference(mode: ThemePreference) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+    }
+
+    fun isDynamicColorEnabled(): Boolean = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+    }
+
+    fun getGitHubPat(): String = synchronized(vaultLock) {
+        val encoded = vaultPrefs.getString(KEY_GITHUB_PAT, "").orEmpty().trim()
+        if (encoded.isEmpty()) return ""
+        return runCatching {
+            val key = getOrCreateSecretKey()
+            decryptAesGcm(encoded, key, KEY_GITHUB_PAT)
+        }.getOrElse {
+            vaultPrefs.edit().remove(KEY_GITHUB_PAT).apply()
+            ""
+        }
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun setGitHubPat(token: String): Boolean = synchronized(vaultLock) {
+        val clean = GitHubClient.sanitizePat(token)
+        if (clean.isEmpty()) {
+            return vaultPrefs.edit().remove(KEY_GITHUB_PAT).commit()
+        }
+        return runCatching {
+            val key = getOrCreateSecretKey()
+            val encoded = encryptAesGcm(clean, key, KEY_GITHUB_PAT)
+            vaultPrefs.edit().putString(KEY_GITHUB_PAT, encoded).commit()
+        }.getOrDefault(false)
+    }
+
+    private fun getOrCreateSecretKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
+        ks.load(null)
+        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        keyGen.init(spec)
+        return keyGen.generateKey()
+    }
+
+    private fun encryptAesGcm(plaintext: String, key: SecretKey, aad: String): String {
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val enc = Base64.getEncoder()
+        return "${enc.encodeToString(iv)}:${enc.encodeToString(ciphertext)}"
+    }
+
+    private fun decryptAesGcm(encoded: String, key: SecretKey, aad: String): String {
+        val parts = encoded.split(':')
+        require(parts.size == 2) { "Malformed encrypted secret" }
+        val dec = Base64.getDecoder()
+        val iv = dec.decode(parts[0])
+        val ciphertext = dec.decode(parts[1])
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+        cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+        return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
+    }
+
+    companion object {
+        const val DEFAULT_REPO = "tekocheng/kernel-builder"
+        const val APP_UPDATE_REPO = "tekocheng/kaku"
+        private const val PREFS_NAME = "kaku_prefs"
+        private const val VAULT_PREFS_NAME = "kaku_vault"
+        private const val KEY_ALIAS = "kaku_vault_key_v1"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val KEY_TARGET_REPO = "target_repo"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        private const val KEY_GITHUB_PAT = "github_pat"
+    }
+}
