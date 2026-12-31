@@ -123,6 +123,29 @@ object ReleaseParser {
         return HIDDEN_MARKER_RE.replace(body, "").trim()
     }
 
+    fun detectDeviceSourceLabel(
+        romDisplay: String,
+        unameRelease: String,
+        extraProps: String = "",
+    ): String {
+        val hay = "$romDisplay $unameRelease $extraProps".lowercase(Locale.US)
+        return when {
+            hay.contains("aospa") || hay.contains("paranoid") || hay.contains("calcite") ||
+                hay.contains("beryl") || hay.contains("vauxite") -> "AOSPA"
+            hay.contains("bianca") || hay.contains("shinkai") || hay.contains("shinomiya") -> "Bianca"
+            hay.contains("evolutionx") || hay.contains("evolution-x") || hay.contains("evolution x") ||
+                hay.contains("evox") || hay.contains("ro.evolution") -> "Evolution X"
+            hay.contains("pixelos") || hay.contains("pixel-os") || hay.contains("pixel os") -> "PixelOS"
+            hay.contains("lineage") -> "LineageOS"
+            hay.contains("crdroid") -> "crDroid"
+            hay.contains("infinityx") || hay.contains("infinity-x") || hay.contains("infinity x") -> "InfinityX"
+            hay.contains("lunaris") -> "Lunaris"
+            hay.contains("bouquet") -> "Bouquet"
+            hay.contains("melt") || hay.contains("arcvelle") || hay.contains("glow") -> "Melt"
+            else -> ""
+        }
+    }
+
     fun detectSourceLabel(rel: GitHubRelease, marker: ReleaseAuditMarker?): String {
         val markerSrc = marker?.source?.trim()?.lowercase(Locale.US).orEmpty()
         SOURCE_KEY_TO_LABEL[markerSrc]?.let { return it }
@@ -214,12 +237,10 @@ object ReleaseParser {
             managerLabel = managerLabel,
             uname = uname,
             shaMap = shaMap,
-            primaryAsset = primary,
             primarySha256 = primarySha,
             kmiStatus = kmiStatus,
             badges = badges,
             cleanNotes = stripMarkers(body),
-            totalDownloads = rel.assets.sumOf { it.downloadCount },
             publishedDate = (rel.publishedAt ?: rel.createdAt).orEmpty().take(10),
         )
     }
@@ -233,15 +254,31 @@ object ReleaseParser {
         return String.format(Locale.US, "%.2f MiB", bytes / (1024.0 * 1024.0))
     }
 
+    private val CI_BUILD_RE = Regex("""^ci\.(\d+)(?:\.[0-9A-Za-z-]+)?$""", RegexOption.IGNORE_CASE)
+
+    fun isPrereleaseVersion(raw: String): Boolean {
+        val clean = raw.trim().trimStart('v', 'V').substringBefore('+')
+        return '-' in clean
+    }
+
     fun compareSemver(a: String, b: String): Int {
-        val pa = a.trim().trimStart('v', 'V').substringBefore('-').substringBefore('+').split('.').map { it.toIntOrNull() ?: 0 }
-        val pb = b.trim().trimStart('v', 'V').substringBefore('-').substringBefore('+').split('.').map { it.toIntOrNull() ?: 0 }
+        val cleanA = a.trim().trimStart('v', 'V').substringBefore('+')
+        val cleanB = b.trim().trimStart('v', 'V').substringBefore('+')
+        val pa = cleanA.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val pb = cleanB.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
         val maxLen = maxOf(pa.size, pb.size)
         for (i in 0 until maxLen) {
             val va = pa.getOrElse(i) { 0 }
             val vb = pb.getOrElse(i) { 0 }
             if (va != vb) return va.compareTo(vb)
         }
-        return 0
+        val preA = cleanA.substringAfter('-', missingDelimiterValue = "")
+        val preB = cleanB.substringAfter('-', missingDelimiterValue = "")
+        if (preA.isEmpty() && preB.isEmpty()) return 0
+        if (preA.isEmpty()) return 1
+        if (preB.isEmpty()) return -1
+        val ciA = CI_BUILD_RE.matchEntire(preA)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val ciB = CI_BUILD_RE.matchEntire(preB)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return if (ciA != null && ciB != null) ciA.compareTo(ciB) else preA.compareTo(preB)
     }
 }

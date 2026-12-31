@@ -5,8 +5,15 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.dev.kaku.data.model.NotifyMode
 import com.dev.kaku.data.model.ThemePreference
+import com.dev.kaku.data.model.UpdateChannel
+import com.dev.kaku.data.model.WorkflowRunSummary
 import com.dev.kaku.data.network.GitHubClient
+import com.dev.kaku.data.notify.WorkflowNotifier
+import com.dev.kaku.data.parser.ReleaseParser
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.Cipher
@@ -47,6 +54,81 @@ class KakuStore(context: Context) {
 
     fun setDynamicColorEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+    }
+
+    fun getWorkflowNotifyMode(): NotifyMode {
+        val raw = prefs.getString(KEY_WORKFLOW_NOTIFY_MODE, NotifyMode.OFF.name).orEmpty()
+        return NotifyMode.entries.firstOrNull { it.name == raw } ?: NotifyMode.OFF
+    }
+
+    fun setWorkflowNotifyMode(mode: NotifyMode) {
+        prefs.edit().putString(KEY_WORKFLOW_NOTIFY_MODE, mode.name).apply()
+    }
+
+    fun getUpdateChannel(): UpdateChannel {
+        val raw = prefs.getString(KEY_UPDATE_CHANNEL, UpdateChannel.STABLE.name).orEmpty()
+        return UpdateChannel.entries.firstOrNull { it.name == raw } ?: UpdateChannel.STABLE
+    }
+
+    fun setUpdateChannel(channel: UpdateChannel) {
+        prefs.edit().putString(KEY_UPDATE_CHANNEL, channel.name).apply()
+    }
+
+    fun getUpdateNotifyMode(): NotifyMode {
+        val raw = prefs.getString(KEY_UPDATE_NOTIFY_MODE, NotifyMode.OFF.name).orEmpty()
+        return NotifyMode.entries.firstOrNull { it.name == raw } ?: NotifyMode.OFF
+    }
+
+    fun setUpdateNotifyMode(mode: NotifyMode) {
+        prefs.edit().putString(KEY_UPDATE_NOTIFY_MODE, mode.name).apply()
+    }
+
+    fun getLastNotifiedUpdateKey(): String =
+        prefs.getString(KEY_LAST_NOTIFIED_UPDATE, "").orEmpty()
+
+    fun setLastNotifiedUpdateKey(key: String) {
+        prefs.edit().putString(KEY_LAST_NOTIFIED_UPDATE, key).apply()
+    }
+
+    @SuppressLint("ApplySharedPref")
+    fun applyWorkflowTransitions(
+        repo: String,
+        runs: List<WorkflowRunSummary>,
+        synchronous: Boolean = false,
+    ): List<WorkflowRunSummary> = synchronized(workflowStateLock) {
+        val prev = getWorkflowStates(repo)
+        val finished = WorkflowNotifier.findTransitionedRuns(prev, runs)
+        val merged = WorkflowNotifier.mergeStates(prev, runs)
+        val key = "$KEY_WORKFLOW_STATES_PREFIX$repo"
+        val encoded = ReleaseParser.json.encodeToString(
+            MapSerializer(Long.serializer(), String.serializer()),
+            merged,
+        )
+        val editor = prefs.edit().putString(key, encoded)
+        if (synchronous) editor.commit() else editor.apply()
+        finished
+    }
+
+    fun getWorkflowStates(repo: String): Map<Long, String> {
+        val key = "$KEY_WORKFLOW_STATES_PREFIX$repo"
+        val raw = prefs.getString(key, "").orEmpty().trim()
+        if (raw.isEmpty()) return emptyMap()
+        return runCatching {
+            ReleaseParser.json.decodeFromString(
+                MapSerializer(Long.serializer(), String.serializer()),
+                raw,
+            )
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveWorkflowStates(repo: String, states: Map<Long, String>) {
+        val key = "$KEY_WORKFLOW_STATES_PREFIX$repo"
+        val trimmed = states.entries.sortedByDescending { it.key }.take(40).associate { it.key to it.value }
+        val encoded = ReleaseParser.json.encodeToString(
+            MapSerializer(Long.serializer(), String.serializer()),
+            trimmed,
+        )
+        prefs.edit().putString(key, encoded).apply()
     }
 
     fun getGitHubPat(): String = synchronized(vaultLock) {
@@ -117,6 +199,7 @@ class KakuStore(context: Context) {
     companion object {
         const val DEFAULT_REPO = "tekocheng/kernel-builder"
         const val APP_UPDATE_REPO = "tekocheng/kaku"
+        private val workflowStateLock = Any()
         private const val PREFS_NAME = "kaku_prefs"
         private const val VAULT_PREFS_NAME = "kaku_vault"
         private const val KEY_ALIAS = "kaku_vault_key_v1"
@@ -125,6 +208,11 @@ class KakuStore(context: Context) {
         private const val KEY_TARGET_REPO = "target_repo"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        private const val KEY_WORKFLOW_NOTIFY_MODE = "workflow_notify_mode"
+        private const val KEY_WORKFLOW_STATES_PREFIX = "workflow_states_"
+        private const val KEY_UPDATE_CHANNEL = "update_channel"
+        private const val KEY_UPDATE_NOTIFY_MODE = "update_notify_mode"
+        private const val KEY_LAST_NOTIFIED_UPDATE = "last_notified_update"
         private const val KEY_GITHUB_PAT = "github_pat"
     }
 }

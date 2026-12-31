@@ -1,8 +1,11 @@
 package com.dev.kaku.ui
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -28,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +40,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dev.kaku.BuildConfig
+import com.dev.kaku.data.model.NotifyMode
 import com.dev.kaku.data.model.ThemePreference
+import com.dev.kaku.data.model.UpdateChannel
+import com.dev.kaku.data.notify.WorkflowNotifier
 import com.dev.kaku.data.parser.ReleaseParser
 import com.dev.kaku.data.storage.KakuStore
 
@@ -49,6 +56,38 @@ fun SettingsTab(
     val context = LocalContext.current
     var repoDraft by remember(state.repo) { mutableStateOf(state.repo) }
     var patDraft by remember { mutableStateOf("") }
+    var pendingPermTarget by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val encoded = pendingPermTarget
+        pendingPermTarget = null
+        if (granted && encoded != null) {
+            val (scope, modeName) = encoded.split(':', limit = 2).let {
+                if (it.size == 2) it[0] to it[1] else "" to ""
+            }
+            val mode = NotifyMode.entries.firstOrNull { it.name == modeName }
+            if (mode != null) {
+                when (scope) {
+                    "WF" -> vm.setWorkflowNotifyMode(mode)
+                    "UP" -> vm.setUpdateNotifyMode(mode)
+                }
+            }
+        } else if (!granted) {
+            vm.notifyUser("Notification permission denied.")
+        }
+    }
+
+    val runWithNotificationPermission: (scope: String, mode: NotifyMode, action: () -> Unit) -> Unit = { scope, mode, action ->
+        if (mode != NotifyMode.OFF &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !WorkflowNotifier.hasNotificationPermission(context)
+        ) {
+            pendingPermTarget = "$scope:${mode.name}"
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            action()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -82,9 +121,9 @@ fun SettingsTab(
                 Text("GitHub access token", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
                     if (state.hasPat) {
-                        "A PAT is stored with Android Keystore AES-256-GCM encryption."
+                        "Stored with Android Keystore AES-256-GCM encryption. Grant Contents: Read & write to delete releases."
                     } else {
-                        "Optional for public releases. Required to dispatch, cancel, or rerun workflows."
+                        "Optional for public reads. Required for Actions (Actions: Read & write) and deleting releases (Contents: Read & write)."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -119,6 +158,32 @@ fun SettingsTab(
                 }
                 state.tokenStatus?.let { status ->
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+
+        OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Workflow notifications", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when (state.workflowNotifyMode) {
+                        NotifyMode.OFF -> "Do not post workflow completion notifications."
+                        NotifyMode.FOREGROUND -> "Notify while Kaku is open and runs are active."
+                        NotifyMode.ALWAYS -> "Notify in foreground and check in background via WorkManager."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NotifyMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = state.workflowNotifyMode == mode,
+                            onClick = {
+                                runWithNotificationPermission("WF", mode) { vm.setWorkflowNotifyMode(mode) }
+                            },
+                            label = { Text(mode.label) },
+                        )
+                    }
                 }
             }
         }
@@ -167,6 +232,45 @@ fun SettingsTab(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Update channel", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    state.updateChannel.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    UpdateChannel.entries.forEach { ch ->
+                        FilterChip(
+                            selected = state.updateChannel == ch,
+                            onClick = { vm.setUpdateChannel(ch) },
+                            label = { Text(ch.label) },
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text("Update notifications", style = MaterialTheme.typography.labelLarge)
+                Text(
+                    when (state.updateNotifyMode) {
+                        NotifyMode.OFF -> "Do not post app update notifications."
+                        NotifyMode.FOREGROUND -> "Check when Kaku opens and notify if an update is found."
+                        NotifyMode.ALWAYS -> "Check when Kaku opens and every 6 hours via WorkManager."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NotifyMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = state.updateNotifyMode == mode,
+                            onClick = {
+                                runWithNotificationPermission("UP", mode) { vm.setUpdateNotifyMode(mode) }
+                            },
+                            label = { Text(mode.label) },
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 if (state.updateChecking || state.updateDownloading) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -176,14 +280,23 @@ fun SettingsTab(
                 state.updateInfo?.let { info ->
                     when {
                         info.isUpdateAvailable -> {
+                            val kind = if (info.isPrerelease) "CI pre-release" else "Stable"
+                            val hasSha = info.expectedSha256.length == 64
                             Text(
-                                "Update available: v${info.latestVersion} (${ReleaseParser.formatSizeCompact(info.apkSizeBytes)})",
+                                "Update available: v${info.latestVersion} ($kind, ${ReleaseParser.formatSizeCompact(info.apkSizeBytes)})",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                             )
+                            if (!hasSha) {
+                                Text(
+                                    "SHA-256 checksum missing for this release; install disabled.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                             Button(
                                 onClick = { vm.downloadAndInstallUpdate(info) },
-                                enabled = !state.updateDownloading,
+                                enabled = !state.updateDownloading && hasSha,
                             ) {
                                 Text(if (state.updateDownloading) "Downloading..." else "Install update")
                             }
@@ -196,7 +309,7 @@ fun SettingsTab(
                         }
                         else -> {
                             Text(
-                                "You are on the latest release (v${info.latestVersion}).",
+                                "You are up to date on ${state.updateChannel.label} (v${info.latestVersion}).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -204,7 +317,7 @@ fun SettingsTab(
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = vm::checkAppUpdate, enabled = !state.updateChecking) {
+                    OutlinedButton(onClick = { vm.checkAppUpdate() }, enabled = !state.updateChecking) {
                         Text(if (state.updateChecking) "Checking..." else "Check for updates")
                     }
                     TextButton(

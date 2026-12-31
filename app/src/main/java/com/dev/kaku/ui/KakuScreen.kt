@@ -17,8 +17,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,7 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -42,6 +47,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,20 +136,55 @@ fun KakuRoot(
                 }
             }
 
+            val hasActiveRun = state.runs.any {
+                it.status == "queued" || it.status == "in_progress" || it.status == "waiting"
+            }
+            val latestRunFailed = !hasActiveRun && state.runs.firstOrNull()?.let {
+                it.conclusion == "failure" || it.conclusion == "timed_out"
+            } == true
+            val hasAppUpdate = state.updateInfo?.isUpdateAvailable == true
+
             PrimaryTabRow(
                 selectedTabIndex = state.selectedTab,
                 containerColor = MaterialTheme.colorScheme.background,
             ) {
                 TAB_LABELS.forEachIndexed { idx, label ->
+                    val dotColor = when (idx) {
+                        2 -> when {
+                            hasActiveRun -> MaterialTheme.colorScheme.primary
+                            latestRunFailed -> MaterialTheme.colorScheme.error
+                            else -> null
+                        }
+                        3 -> if (hasAppUpdate) MaterialTheme.colorScheme.primary else null
+                        else -> null
+                    }
+                    val tabA11y = when {
+                        idx == 2 && hasActiveRun -> "$label, active run"
+                        idx == 2 && latestRunFailed -> "$label, latest run failed"
+                        idx == 3 && hasAppUpdate -> "$label, update available"
+                        else -> label
+                    }
                     Tab(
                         selected = state.selectedTab == idx,
                         onClick = { vm.selectTab(idx) },
+                        modifier = Modifier.semantics { contentDescription = tabA11y },
                         text = {
-                            Text(
-                                text = label,
-                                maxLines = 1,
-                                fontWeight = if (state.selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    fontWeight = if (state.selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                                if (dotColor != null) {
+                                    Badge(
+                                        modifier = Modifier.size(7.dp),
+                                        containerColor = dotColor,
+                                    )
+                                }
+                            }
                         },
                     )
                 }
@@ -163,7 +205,7 @@ fun KakuRoot(
         ConfirmActionDialog(
             pending = confirm,
             onDismiss = vm::dismissConfirm,
-            onConfirm = vm::confirmPendingAction,
+            onConfirm = { deleteTag -> vm.confirmPendingAction(deleteTag) },
         )
     }
 
@@ -234,13 +276,15 @@ private fun KakuMonogram() {
 private fun ConfirmActionDialog(
     pending: PendingConfirm,
     onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (deleteGitTag: Boolean) -> Unit,
 ) {
+    var deleteTagChecked by remember(pending) { mutableStateOf(false) }
     val (title, body, confirmLabel, destructive) = when (pending) {
         is PendingConfirm.FlashAk3 -> {
             val shaLine = when {
                 pending.inspection?.shaVerified == true -> "SHA-256 verified against release notes."
                 !pending.expectedSha256.isNullOrBlank() -> "SHA-256 will be verified before flashing: ${pending.expectedSha256.take(16)}..."
+                pending.inspection != null -> "No release-note SHA-256 hash found. Only ZIP integrity and staging will be checked."
                 else -> "Local ZIP without expected SHA-256 hash."
             }
             Quadruple(
@@ -272,23 +316,49 @@ private fun ConfirmActionDialog(
             "Reboot",
             false,
         )
+        is PendingConfirm.DeleteAsset -> Quadruple(
+            "Delete release asset",
+            "Permanently delete ${pending.assetName} from release ${pending.tagName} on ${pending.repo}. This cannot be undone.",
+            "Delete asset",
+            true,
+        )
+        is PendingConfirm.DeleteRelease -> Quadruple(
+            "Delete release ${pending.tagName}",
+            "Permanently delete release ${pending.tagName} and all of its assets from ${pending.repo}. This cannot be undone.",
+            "Delete release",
+            true,
+        )
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (pending is PendingConfirm.DeleteRelease) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = deleteTagChecked,
+                            onCheckedChange = { deleteTagChecked = it },
+                        )
+                        Text(
+                            text = "Also delete git tag ${pending.tagName}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
         confirmButton = {
             Button(
-                onClick = onConfirm,
+                onClick = { onConfirm(deleteTagChecked) },
                 colors = if (destructive) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,

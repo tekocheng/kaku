@@ -16,17 +16,26 @@ import com.dev.kaku.data.model.BootImageInspection
 import com.dev.kaku.data.model.DeviceInfo
 import com.dev.kaku.data.model.FlashZipInspection
 import com.dev.kaku.data.model.ImageHeaderCheck
+import com.dev.kaku.data.model.NotifyMode
 import com.dev.kaku.data.model.RebootTarget
 import com.dev.kaku.data.model.ReleaseAsset
 import com.dev.kaku.data.model.ReleaseViewItem
 import com.dev.kaku.data.model.SlotSnapshot
 import com.dev.kaku.data.model.ThemePreference
+import com.dev.kaku.data.model.UpdateChannel
 import com.dev.kaku.data.model.WorkflowDefinition
 import com.dev.kaku.data.model.WorkflowJobSummary
 import com.dev.kaku.data.model.WorkflowRunSummary
 import com.dev.kaku.data.network.GitHubClient
+import com.dev.kaku.data.notify.UpdateMonitorWorker
+import com.dev.kaku.data.notify.UpdateNotifier
+import com.dev.kaku.data.notify.WorkflowMonitorWorker
+import com.dev.kaku.data.notify.WorkflowNotifier
+import com.dev.kaku.data.parser.ReleaseParser
 import com.dev.kaku.data.storage.KakuStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +75,17 @@ sealed interface PendingConfirm {
 
     data class SwitchSlot(val targetSlot: String) : PendingConfirm
     data class Reboot(val target: RebootTarget) : PendingConfirm
+    data class DeleteAsset(
+        val assetId: Long,
+        val assetName: String,
+        val tagName: String,
+        val repo: String,
+    ) : PendingConfirm
+    data class DeleteRelease(
+        val releaseId: Long,
+        val tagName: String,
+        val repo: String,
+    ) : PendingConfirm
 }
 
 data class KakuUiState(
@@ -74,14 +94,15 @@ data class KakuUiState(
     val hasPat: Boolean = false,
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
     val dynamicColor: Boolean = true,
+    val workflowNotifyMode: NotifyMode = NotifyMode.OFF,
+    val updateChannel: UpdateChannel = UpdateChannel.STABLE,
+    val updateNotifyMode: NotifyMode = NotifyMode.OFF,
 
     val deviceLoading: Boolean = true,
     val device: DeviceInfo = DeviceInfo(),
     val slots: SlotSnapshot = SlotSnapshot(),
     val backups: List<BackupEntry> = emptyList(),
     val deviceError: String? = null,
-    val pickedImgFile: File? = null,
-    val pickedImgName: String = "",
     val inspectionDialog: BootImageInspection? = null,
 
     val releasesLoading: Boolean = false,
@@ -95,7 +116,9 @@ data class KakuUiState(
     val actionsLoading: Boolean = false,
     val workflows: List<WorkflowDefinition> = emptyList(),
     val runs: List<WorkflowRunSummary> = emptyList(),
-    val actionsError: String? = null,
+    val workflowsError: String? = null,
+    val runsError: String? = null,
+    val workflowCategoryFilter: String = "All",
     val jobsByRunId: Map<Long, List<WorkflowJobSummary>> = emptyMap(),
     val loadingJobsRunId: Long? = null,
     val dispatchDialogWorkflow: WorkflowDefinition? = null,
@@ -119,31 +142,65 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
     private val store = KakuStore(application)
     private val github = GitHubClient()
 
+    private var activeRunPollJob: Job? = null
+    private var updateCheckJob: Job? = null
+    private var isForeground: Boolean = true
+    private var releaseFilterUserSet: Boolean = false
+    private var lastInspectedPickedFile: File? = null
+
     private val _uiState = MutableStateFlow(
         KakuUiState(
             repo = store.getTargetRepo(),
             hasPat = store.getGitHubPat().isNotBlank(),
             themePreference = store.getThemePreference(),
             dynamicColor = store.isDynamicColorEnabled(),
+            workflowNotifyMode = store.getWorkflowNotifyMode(),
+            updateChannel = store.getUpdateChannel(),
+            updateNotifyMode = store.getUpdateNotifyMode(),
         ),
     )
     val uiState: StateFlow<KakuUiState> = _uiState.asStateFlow()
 
     init {
+        cleanupPickedCache()
+        WorkflowMonitorWorker.syncSchedule(app, _uiState.value.workflowNotifyMode)
+        UpdateMonitorWorker.syncSchedule(app, _uiState.value.updateNotifyMode)
         refreshDevice()
+        if (_uiState.value.updateNotifyMode != NotifyMode.OFF) {
+            checkAppUpdate(silent = true, notifyIfFound = true)
+        }
+    }
+
+    fun setForeground(active: Boolean) {
+        isForeground = active
+        syncForegroundPoll()
     }
 
     fun selectTab(index: Int) {
         _uiState.update { it.copy(selectedTab = index) }
         val s = _uiState.value
         if (index == 1 && s.releases.isEmpty() && !s.releasesLoading) refreshReleases()
-        if (index == 2 && s.workflows.isEmpty() && s.runs.isEmpty() && !s.actionsLoading) refreshActions()
+        if (index == 2) {
+            if (s.workflows.isEmpty() && s.runs.isEmpty() && !s.actionsLoading) refreshActions()
+            syncForegroundPoll()
+        } else {
+            activeRunPollJob?.cancel()
+            activeRunPollJob = null
+        }
     }
 
     fun clearNotice() = _uiState.update { it.copy(noticeMessage = null) }
     fun notifyUser(message: String) = postNotice(message)
-    fun dismissConfirm() = _uiState.update { it.copy(pendingConfirm = null) }
-    fun dismissInspection() = _uiState.update { it.copy(inspectionDialog = null) }
+    fun dismissConfirm() {
+        deletePickedCacheFile(_uiState.value.pendingConfirm)
+        _uiState.update { it.copy(pendingConfirm = null) }
+    }
+
+    fun dismissInspection() {
+        lastInspectedPickedFile?.let { deleteIfPickedCache(it) }
+        lastInspectedPickedFile = null
+        _uiState.update { it.copy(inspectionDialog = null) }
+    }
     fun dismissTaskLog() {
         if (_uiState.value.taskLog?.running == false) {
             _uiState.update { it.copy(taskLog = null) }
@@ -159,8 +216,21 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
                 val backups = if (dev.hasRoot) FlashEngine.listBackups(dev.codename) else emptyList()
                 Triple(dev, slots, backups)
             }.onSuccess { (dev, slots, backups) ->
-                _uiState.update {
-                    it.copy(deviceLoading = false, device = dev, slots = slots, backups = backups)
+                _uiState.update { cur ->
+                    val autoFilter = if (!releaseFilterUserSet && dev.detectedRomSource.isNotBlank() &&
+                        (cur.releases.isEmpty() || cur.releases.any { it.sourceLabel == dev.detectedRomSource })
+                    ) {
+                        dev.detectedRomSource
+                    } else {
+                        cur.releaseSourceFilter
+                    }
+                    cur.copy(
+                        deviceLoading = false,
+                        device = dev,
+                        slots = slots,
+                        backups = backups,
+                        releaseSourceFilter = autoFilter,
+                    )
                 }
             }.onFailure { exc ->
                 _uiState.update {
@@ -202,7 +272,9 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val info = FlashEngine.inspectBootImage(file, displayName = name)
-            _uiState.update { it.copy(pickedImgFile = file, pickedImgName = name, inspectionDialog = info) }
+            lastInspectedPickedFile?.let { if (it != file) deleteIfPickedCache(it) }
+            lastInspectedPickedFile = file
+            _uiState.update { it.copy(inspectionDialog = info) }
         }
     }
 
@@ -278,6 +350,31 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(pendingConfirm = PendingConfirm.Reboot(target)) }
     }
 
+    fun requestDeleteAsset(tagName: String, asset: ReleaseAsset) {
+        _uiState.update {
+            it.copy(
+                pendingConfirm = PendingConfirm.DeleteAsset(
+                    assetId = asset.id,
+                    assetName = asset.name,
+                    tagName = tagName,
+                    repo = it.repo,
+                ),
+            )
+        }
+    }
+
+    fun requestDeleteRelease(item: ReleaseViewItem) {
+        _uiState.update {
+            it.copy(
+                pendingConfirm = PendingConfirm.DeleteRelease(
+                    releaseId = item.release.id,
+                    tagName = item.release.tagName,
+                    repo = it.repo,
+                ),
+            )
+        }
+    }
+
     fun executeBackup(slotSuffix: String, partitions: List<String>) {
         if (partitions.isEmpty()) {
             postNotice("Select at least one partition to back up.")
@@ -293,19 +390,21 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun confirmPendingAction() {
+    fun confirmPendingAction(deleteGitTag: Boolean = false) {
         val action = _uiState.value.pendingConfirm ?: return
         _uiState.update { it.copy(pendingConfirm = null) }
         when (action) {
             is PendingConfirm.FlashAk3 -> {
                 runLoggedTask("Flashing ${action.fileName}", offerReboot = true) { log ->
-                    FlashEngine.flashAnyKernelZip(action.filePath, action.expectedSha256, log)
+                    val rc = FlashEngine.flashAnyKernelZip(action.filePath, action.expectedSha256, log)
+                    deleteIfPickedCache(File(action.filePath))
+                    rc
                 }
             }
             is PendingConfirm.FlashRawImage -> {
                 val targetLabel = "${action.partition}${action.slotSuffix}"
                 runLoggedTask("Flashing $targetLabel", offerReboot = true) { log ->
-                    FlashEngine.flashPartitionImage(
+                    val rc = FlashEngine.flashPartitionImage(
                         slotSuffix = action.slotSuffix,
                         partition = action.partition,
                         imgFile = File(action.filePath),
@@ -313,6 +412,8 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
                         allowUnslottedFallback = action.slotSuffix.isEmpty(),
                         onLine = log,
                     )
+                    deleteIfPickedCache(File(action.filePath))
+                    rc
                 }
             }
             is PendingConfirm.SwitchSlot -> {
@@ -326,6 +427,43 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
                 viewModelScope.launch {
                     val rc = FlashEngine.rebootDevice(action.target)
                     if (rc != 0) postNotice("Reboot failed (exit $rc). Check root permission.")
+                }
+            }
+            is PendingConfirm.DeleteAsset -> {
+                val token = store.getGitHubPat()
+                viewModelScope.launch {
+                    runCatching { github.deleteReleaseAsset(action.repo, token, action.assetId) }
+                        .onSuccess {
+                            _uiState.update { cur ->
+                                cur.copy(
+                                    releases = cur.releases.map { item ->
+                                        if (item.release.tagName != action.tagName) item
+                                        else {
+                                            val updatedRel = item.release.copy(
+                                                assets = item.release.assets.filterNot { it.id == action.assetId },
+                                            )
+                                            ReleaseParser.toViewItem(updatedRel)
+                                        }
+                                    },
+                                )
+                            }
+                            postNotice("Deleted ${action.assetName}.")
+                        }
+                        .onFailure { exc -> postNotice(exc.message ?: "Could not delete asset.") }
+                }
+            }
+            is PendingConfirm.DeleteRelease -> {
+                val token = store.getGitHubPat()
+                viewModelScope.launch {
+                    runCatching {
+                        github.deleteRelease(action.repo, token, action.releaseId, action.tagName, deleteGitTag)
+                    }.onSuccess {
+                        _uiState.update { cur ->
+                            cur.copy(releases = cur.releases.filterNot { it.release.id == action.releaseId })
+                        }
+                        val suffix = if (deleteGitTag) " and tag" else ""
+                        postNotice("Deleted release ${action.tagName}$suffix.")
+                    }.onFailure { exc -> postNotice(exc.message ?: "Could not delete release.") }
                 }
             }
         }
@@ -361,7 +499,10 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setReleaseSearch(query: String) = _uiState.update { it.copy(releaseSearch = query) }
-    fun setReleaseSourceFilter(source: String) = _uiState.update { it.copy(releaseSourceFilter = source) }
+    fun setReleaseSourceFilter(source: String) {
+        releaseFilterUserSet = true
+        _uiState.update { it.copy(releaseSourceFilter = source) }
+    }
 
     fun refreshReleases() {
         val repo = _uiState.value.repo
@@ -369,7 +510,17 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(releasesLoading = true, releasesError = null) }
             runCatching { github.fetchReleases(repo, token) }
-                .onSuccess { list -> _uiState.update { it.copy(releasesLoading = false, releases = list) } }
+                .onSuccess { list ->
+                    _uiState.update { cur ->
+                        val detected = cur.device.detectedRomSource
+                        val nextFilter = when {
+                            releaseFilterUserSet -> cur.releaseSourceFilter
+                            detected.isNotBlank() && list.any { it.sourceLabel == detected } -> detected
+                            else -> "All"
+                        }
+                        cur.copy(releasesLoading = false, releases = list, releaseSourceFilter = nextFilter)
+                    }
+                }
                 .onFailure { exc ->
                     _uiState.update {
                         it.copy(releasesLoading = false, releasesError = exc.message ?: "Failed to load releases.")
@@ -412,7 +563,7 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
                             pendingConfirm = PendingConfirm.FlashAk3(
                                 fileName = asset.name,
                                 filePath = downloaded.absolutePath,
-                                expectedSha256 = expected.ifBlank { actual },
+                                expectedSha256 = expected.ifBlank { null },
                                 inspection = insp,
                             ),
                         )
@@ -427,23 +578,78 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setWorkflowCategoryFilter(cat: String) = _uiState.update { it.copy(workflowCategoryFilter = cat) }
+
+    fun setWorkflowNotifyMode(mode: NotifyMode) {
+        store.setWorkflowNotifyMode(mode)
+        WorkflowMonitorWorker.syncSchedule(app, mode)
+        _uiState.update { it.copy(workflowNotifyMode = mode) }
+        if (mode != NotifyMode.OFF && _uiState.value.runs.isNotEmpty()) {
+            store.applyWorkflowTransitions(_uiState.value.repo, _uiState.value.runs)
+        }
+        syncForegroundPoll()
+        postNotice("Workflow notifications: ${mode.label}.")
+    }
+
     fun refreshActions() {
         val repo = _uiState.value.repo
         val token = store.getGitHubPat()
         viewModelScope.launch {
-            _uiState.update { it.copy(actionsLoading = true, actionsError = null) }
-            runCatching {
-                val wfs = github.fetchRepositoryWorkflows(repo, token)
-                val runs = github.fetchRecentWorkflowRuns(repo, token)
-                wfs to runs
-            }.onSuccess { (wfs, runs) ->
-                _uiState.update { it.copy(actionsLoading = false, workflows = wfs, runs = runs) }
-            }.onFailure { exc ->
-                _uiState.update {
-                    it.copy(actionsLoading = false, actionsError = exc.message ?: "Failed to load workflows.")
+            _uiState.update { it.copy(actionsLoading = true, workflowsError = null, runsError = null) }
+            val wfRes = runCatching { github.fetchRepositoryWorkflows(repo, token) }
+            val runsRes = runCatching { github.fetchRecentWorkflowRuns(repo, token) }
+            runsRes.getOrNull()?.let { runs ->
+                processRunTransitions(repo, runs)
+            }
+            _uiState.update { cur ->
+                cur.copy(
+                    actionsLoading = false,
+                    workflows = wfRes.getOrDefault(cur.workflows),
+                    workflowsError = wfRes.exceptionOrNull()?.message,
+                    runs = runsRes.getOrDefault(cur.runs),
+                    runsError = runsRes.exceptionOrNull()?.message,
+                )
+            }
+            syncForegroundPoll()
+        }
+    }
+
+    private fun processRunTransitions(repo: String, runs: List<WorkflowRunSummary>) {
+        val mode = _uiState.value.workflowNotifyMode
+        val finished = store.applyWorkflowTransitions(repo, runs)
+        if (mode != NotifyMode.OFF && finished.isNotEmpty()) {
+            WorkflowNotifier.notifyFinishedRuns(app, repo, finished)
+        }
+    }
+
+    private fun syncForegroundPoll() {
+        val s = _uiState.value
+        val hasActive = s.runs.any { it.status == "queued" || it.status == "in_progress" || it.status == "waiting" }
+        val shouldPoll = isForeground && s.selectedTab == 2 && hasActive
+        if (!shouldPoll) {
+            activeRunPollJob?.cancel()
+            activeRunPollJob = null
+            return
+        }
+        if (activeRunPollJob?.isActive == true) return
+        activeRunPollJob = viewModelScope.launch {
+            while (true) {
+                delay(20_000L)
+                val cur = _uiState.value
+                if (!isForeground || cur.selectedTab != 2) break
+                val runs = runCatching { github.fetchRecentWorkflowRuns(cur.repo, store.getGitHubPat()) }.getOrNull() ?: continue
+                processRunTransitions(cur.repo, runs)
+                _uiState.update { it.copy(runs = runs, runsError = null) }
+                if (runs.none { it.status == "queued" || it.status == "in_progress" || it.status == "waiting" }) {
+                    break
                 }
             }
         }
+    }
+
+    override fun onCleared() {
+        activeRunPollJob?.cancel()
+        super.onCleared()
     }
 
     fun openWorkflowDispatch(wf: WorkflowDefinition) {
@@ -485,6 +691,9 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { github.dispatchWorkflow(repo, token, wf.fileName, inputs) }
                 .onSuccess {
                     dismissDispatchDialog()
+                    if (_uiState.value.workflowNotifyMode == NotifyMode.ALWAYS) {
+                        WorkflowMonitorWorker.scheduleFollowUp(app)
+                    }
                     postNotice("Dispatched ${wf.displayName}.")
                     refreshActions()
                 }
@@ -542,7 +751,20 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val clean = store.getTargetRepo()
-        _uiState.update { it.copy(repo = clean, releases = emptyList(), workflows = emptyList(), runs = emptyList()) }
+        activeRunPollJob?.cancel()
+        activeRunPollJob = null
+        _uiState.update {
+            it.copy(
+                repo = clean,
+                releases = emptyList(),
+                workflows = emptyList(),
+                runs = emptyList(),
+                jobsByRunId = emptyMap(),
+                workflowCategoryFilter = "All",
+                workflowsError = null,
+                runsError = null,
+            )
+        }
         postNotice("Repository saved: $clean")
     }
 
@@ -576,22 +798,53 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(dynamicColor = enabled) }
     }
 
-    fun checkAppUpdate() {
+    fun setUpdateChannel(channel: UpdateChannel) {
+        if (_uiState.value.updateChannel == channel) return
+        store.setUpdateChannel(channel)
+        _uiState.update { it.copy(updateChannel = channel, updateInfo = null, updateError = null) }
+        postNotice("Update channel: ${channel.label}.")
+    }
+
+    fun setUpdateNotifyMode(mode: NotifyMode) {
+        store.setUpdateNotifyMode(mode)
+        UpdateMonitorWorker.syncSchedule(app, mode)
+        _uiState.update { it.copy(updateNotifyMode = mode) }
+        postNotice("Update notifications: ${mode.label}.")
+        if (mode != NotifyMode.OFF) {
+            checkAppUpdate(silent = true, notifyIfFound = true)
+        }
+    }
+
+    fun checkAppUpdate(silent: Boolean = false, notifyIfFound: Boolean = false) {
+        val channel = _uiState.value.updateChannel
         val token = store.getGitHubPat()
-        viewModelScope.launch {
-            _uiState.update { it.copy(updateChecking = true, updateError = null, updateInfo = null) }
+        updateCheckJob?.cancel()
+        updateCheckJob = viewModelScope.launch {
+            if (!silent) {
+                _uiState.update { it.copy(updateChecking = true, updateError = null, updateInfo = null) }
+            }
             runCatching {
                 github.checkAppUpdate(
                     currentVersion = BuildConfig.VERSION_NAME,
                     currentVersionCode = BuildConfig.VERSION_CODE,
                     appRepo = KakuStore.APP_UPDATE_REPO,
+                    channel = channel,
                     token = token,
                 )
             }.onSuccess { info ->
-                _uiState.update { it.copy(updateChecking = false, updateInfo = info) }
+                _uiState.update { it.copy(updateChecking = false, updateInfo = info, updateError = null) }
+                if (notifyIfFound && _uiState.value.updateNotifyMode != NotifyMode.OFF) {
+                    val lastKey = store.getLastNotifiedUpdateKey()
+                    if (UpdateNotifier.shouldNotifyUpdate(channel, info, lastKey)) {
+                        UpdateNotifier.notifyUpdateAvailable(app, channel, info)
+                        store.setLastNotifiedUpdateKey(UpdateNotifier.notificationKey(channel, info))
+                    }
+                }
             }.onFailure { exc ->
-                _uiState.update {
-                    it.copy(updateChecking = false, updateError = exc.message ?: "Update check failed.")
+                if (!silent) {
+                    _uiState.update {
+                        it.copy(updateChecking = false, updateError = exc.message ?: "Update check failed.")
+                    }
                 }
             }
         }
@@ -599,18 +852,24 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
 
     fun downloadAndInstallUpdate(info: AppUpdateInfo) {
         if (_uiState.value.updateDownloading) return
+        if (info.expectedSha256.length != 64) {
+            _uiState.update { it.copy(updateError = "Missing SHA-256 checksum for ${info.apkName}. Update aborted.") }
+            return
+        }
+        if (!GitHubClient.isAllowedReleaseDownloadUrl(info.apkDownloadUrl, KakuStore.APP_UPDATE_REPO)) {
+            _uiState.update { it.copy(updateError = "Blocked unexpected update URL.") }
+            return
+        }
         val dir = File(app.cacheDir, "updates").apply { mkdirs() }
         val apkFile = File(dir, info.apkName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
         viewModelScope.launch {
             _uiState.update { it.copy(updateDownloading = true, updateError = null) }
             runCatching {
                 github.downloadFile(info.apkDownloadUrl, apkFile)
-                if (info.expectedSha256.length == 64) {
-                    val actual = FlashEngine.computeSha256(apkFile)
-                    if (!actual.equals(info.expectedSha256, ignoreCase = true)) {
-                        apkFile.delete()
-                        throw IOException("APK SHA-256 mismatch. Update aborted.")
-                    }
+                val actual = FlashEngine.computeSha256(apkFile)
+                if (!actual.equals(info.expectedSha256, ignoreCase = true)) {
+                    apkFile.delete()
+                    throw IOException("APK SHA-256 mismatch. Update aborted.")
                 }
                 apkFile
             }.onSuccess { verifiedApk ->
@@ -663,6 +922,30 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
                 dest to displayName
             }.getOrNull()
         }
+
+    private fun pickedCacheDir(): File = File(app.cacheDir, "picked")
+
+    private fun cleanupPickedCache() {
+        runCatching {
+            pickedCacheDir().listFiles()?.forEach { it.delete() }
+        }
+    }
+
+    private fun deleteIfPickedCache(file: File) {
+        runCatching {
+            val base = pickedCacheDir().canonicalPath
+            if (file.canonicalPath.startsWith("$base${File.separator}")) file.delete()
+        }
+    }
+
+    private fun deletePickedCacheFile(pending: PendingConfirm?) {
+        val path = when (pending) {
+            is PendingConfirm.FlashAk3 -> pending.filePath
+            is PendingConfirm.FlashRawImage -> pending.filePath
+            else -> return
+        }
+        deleteIfPickedCache(File(path))
+    }
 
     private fun postNotice(msg: String) {
         _uiState.update { it.copy(noticeMessage = msg) }

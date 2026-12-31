@@ -8,12 +8,16 @@ android {
     namespace = "com.dev.kaku"
     compileSdk = 37
 
+    val baseVersion = "1.0.1"
+    val overrideVersionName = (project.findProperty("versionName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    val overrideVersionCode = (project.findProperty("versionCode") as? String)?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+
     defaultConfig {
         applicationId = "com.dev.kaku"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = overrideVersionCode ?: 2
+        versionName = overrideVersionName ?: baseVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -99,6 +103,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 

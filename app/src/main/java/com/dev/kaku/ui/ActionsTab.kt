@@ -1,11 +1,15 @@
 package com.dev.kaku.ui
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -36,12 +40,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dev.kaku.data.model.WorkflowDefinition
 import com.dev.kaku.data.model.WorkflowInputType
+import com.dev.kaku.data.model.WorkflowJobSummary
 import com.dev.kaku.data.model.WorkflowRunSummary
+import com.dev.kaku.data.parser.WorkflowSchemaParser
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -49,6 +56,21 @@ fun ActionsTab(
     state: KakuUiState,
     vm: KakuViewModel,
 ) {
+    val context = LocalContext.current
+    val openUrl: (String) -> Unit = { raw ->
+        if (raw.startsWith("https://github.com/")) {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(raw))) }
+        }
+    }
+    val categories = remember(state.workflows) {
+        val present = state.workflows.map { it.category }.toSet()
+        listOf("All") + WorkflowSchemaParser.WORKFLOW_CATEGORIES.drop(1).filter { it in present }
+    }
+    val filteredWorkflows = remember(state.workflows, state.workflowCategoryFilter) {
+        if (state.workflowCategoryFilter == "All") state.workflows
+        else state.workflows.filter { it.category == state.workflowCategoryFilter }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -80,24 +102,37 @@ fun ActionsTab(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                state.actionsError?.let { err ->
-                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Could not load Actions", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                            Text(err, style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = vm::refreshActions) { Text("Retry") }
-                        }
-                    }
-                }
             }
         }
 
-        if (state.workflows.isNotEmpty()) {
-            item {
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Workflows", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        state.workflows.forEachIndexed { idx, wf ->
+        item {
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Workflows (${filteredWorkflows.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    state.workflowsError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = vm::refreshActions) { Text("Retry workflows") }
+                    }
+                    if (state.workflows.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            categories.forEach { cat ->
+                                FilterChip(
+                                    selected = state.workflowCategoryFilter == cat,
+                                    onClick = { vm.setWorkflowCategoryFilter(cat) },
+                                    label = { Text(cat) },
+                                )
+                            }
+                        }
+                        filteredWorkflows.forEachIndexed { idx, wf ->
                             if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -112,11 +147,24 @@ fun ActionsTab(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                TextButton(onClick = { vm.openWorkflowDispatch(wf) }) {
-                                    Text(if (state.hasPat) "Run" else "Inspect")
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    if (wf.htmlUrl.startsWith("https://github.com/")) {
+                                        TextButton(onClick = { openUrl(wf.htmlUrl) }) {
+                                            Text("Open")
+                                        }
+                                    }
+                                    TextButton(onClick = { vm.openWorkflowDispatch(wf) }) {
+                                        Text(if (state.hasPat) "Run" else "Inspect")
+                                    }
                                 }
                             }
                         }
+                    } else if (!state.actionsLoading && state.workflowsError == null) {
+                        Text(
+                            "No active workflows found for ${state.repo}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -124,14 +172,26 @@ fun ActionsTab(
 
         item {
             Text(
-                "Recent runs",
+                "Recent runs (${state.runs.size})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
 
-        if (!state.actionsLoading && state.actionsError == null && state.runs.isEmpty()) {
+        state.runsError?.let { err ->
+            item {
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Could not load recent runs", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                        Text(err, style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = vm::refreshActions) { Text("Retry runs") }
+                    }
+                }
+            }
+        }
+
+        if (!state.actionsLoading && state.runsError == null && state.runs.isEmpty()) {
             item {
                 Text(
                     "No workflow runs returned yet for ${state.repo}.",
@@ -147,13 +207,14 @@ fun ActionsTab(
                     jobs = state.jobsByRunId[run.id],
                     loadingJobs = state.loadingJobsRunId == run.id,
                     onLoadJobs = { vm.loadJobsForRun(run.id) },
+                    onOpenUrl = openUrl,
                     onCancel = { vm.cancelRun(run.id) },
                     onRerun = { failedOnly -> vm.rerunRun(run.id, failedOnly) },
                 )
             }
         }
 
-        item { androidx.compose.foundation.layout.Spacer(Modifier.padding(bottom = 12.dp)) }
+        item { Spacer(Modifier.padding(bottom = 12.dp)) }
     }
 }
 
@@ -162,9 +223,10 @@ fun ActionsTab(
 private fun RunCard(
     run: WorkflowRunSummary,
     hasPat: Boolean,
-    jobs: List<com.dev.kaku.data.model.WorkflowJobSummary>?,
+    jobs: List<WorkflowJobSummary>?,
     loadingJobs: Boolean,
     onLoadJobs: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onCancel: () -> Unit,
     onRerun: (Boolean) -> Unit,
 ) {
@@ -190,6 +252,9 @@ private fun RunCard(
                 OutlinedButton(onClick = onLoadJobs, enabled = !loadingJobs) {
                     Text(if (loadingJobs) "Loading..." else if (jobs == null) "View jobs" else "Refresh jobs")
                 }
+                if (run.htmlUrl.startsWith("https://github.com/")) {
+                    TextButton(onClick = { onOpenUrl(run.htmlUrl) }) { Text("Open logs") }
+                }
                 if (hasPat && active) {
                     TextButton(onClick = onCancel) { Text("Cancel") }
                 }
@@ -206,14 +271,37 @@ private fun RunCard(
                 if (list.isEmpty()) {
                     Text("No jobs reported for this run.", style = MaterialTheme.typography.bodySmall)
                 } else {
-                    list.forEach { job ->
+                    list.forEachIndexed { idx, job ->
+                        if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         val jobOutcome = job.conclusion ?: job.status
-                        Text(
-                            "${job.name}: $jobOutcome",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = if (job.conclusion == "failure") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        )
+                        val jobFailed = job.conclusion == "failure" || job.conclusion == "timed_out"
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "${job.name}: $jobOutcome",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (jobFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (job.htmlUrl.startsWith("https://github.com/")) {
+                                    TextButton(onClick = { onOpenUrl(job.htmlUrl) }) { Text("Job") }
+                                }
+                            }
+                            job.steps.forEach { step ->
+                                val stepOutcome = step.conclusion ?: step.status
+                                val stepFailed = step.conclusion == "failure" || step.conclusion == "timed_out"
+                                Text(
+                                    "${step.number}. ${step.name} ($stepOutcome)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = if (stepFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }

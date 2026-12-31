@@ -3,10 +3,17 @@ package com.dev.kaku
 import com.dev.kaku.data.flash.FlashEngine
 import com.dev.kaku.data.flash.RootShell
 import com.dev.kaku.data.model.GitHubRelease
+import com.dev.kaku.data.model.GitHubWorkflowsResponse
 import com.dev.kaku.data.model.ReleaseAsset
+import com.dev.kaku.data.model.UpdateChannel
 import com.dev.kaku.data.model.WorkflowInputType
+import com.dev.kaku.data.model.WorkflowJobsResponse
+import com.dev.kaku.data.model.WorkflowRunSummary
+import com.dev.kaku.data.model.WorkflowRunsResponse
 import com.dev.kaku.data.network.GitHubClient
 import com.dev.kaku.data.network.KakuHttp
+import com.dev.kaku.data.notify.UpdateNotifier
+import com.dev.kaku.data.notify.WorkflowNotifier
 import com.dev.kaku.data.parser.ReleaseParser
 import com.dev.kaku.data.parser.WorkflowSchemaParser
 import org.junit.Assert.assertEquals
@@ -165,5 +172,144 @@ class KakuCoreTest {
         assertEquals("", WorkflowSchemaParser.parseSha256Sums(sums, "Other.apk"))
         assertTrue(ReleaseParser.compareSemver("1.0.0", "1.0.1") < 0)
         assertEquals(0, ReleaseParser.compareSemver("v1.2.0", "1.2.0"))
+        assertTrue(ReleaseParser.compareSemver("1.0.1-ci.1.abc1234", "1.0.1-ci.2.def5678") < 0)
+        assertTrue(ReleaseParser.compareSemver("1.0.1-ci.9.abc1234", "1.0.1") < 0)
+        assertTrue(ReleaseParser.compareSemver("1.0.1", "1.0.2-ci.1.abc1234") < 0)
+    }
+
+    @Test
+    fun updateSelectionAndNotifierHonorChannelAndDedup() {
+        val repo = "tekocheng/kaku"
+        val stable = GitHubRelease(
+            id = 1L,
+            tagName = "v1.0.0",
+            body = "<!-- version-code:1 -->",
+            prerelease = false,
+            assets = listOf(ReleaseAsset(id = 11L, name = "Kaku-v1.0.0.apk", size = 100L, downloadUrl = "https://github.com/$repo/releases/download/v1.0.0/Kaku-v1.0.0.apk")),
+        )
+        val ci1 = GitHubRelease(
+            id = 2L,
+            tagName = "v1.0.1-ci.1.aaaaaaa",
+            body = "<!-- version-code:2 -->",
+            prerelease = true,
+            assets = listOf(ReleaseAsset(id = 12L, name = "Kaku-v1.0.1-ci.1.aaaaaaa.apk", size = 100L, downloadUrl = "https://github.com/$repo/releases/download/v1.0.1-ci.1.aaaaaaa/Kaku-v1.0.1-ci.1.aaaaaaa.apk")),
+        )
+        val ci2 = GitHubRelease(
+            id = 3L,
+            tagName = "v1.0.1-ci.2.bbbbbbb",
+            body = "<!-- version-code:3 -->",
+            prerelease = true,
+            assets = listOf(ReleaseAsset(id = 13L, name = "Kaku-v1.0.1-ci.2.bbbbbbb.apk", size = 100L, downloadUrl = "https://github.com/$repo/releases/download/v1.0.1-ci.2.bbbbbbb/Kaku-v1.0.1-ci.2.bbbbbbb.apk")),
+        )
+        val releases = listOf(stable, ci1, ci2)
+
+        val onStable = GitHubClient.selectAppUpdateCandidate(releases, "1.0.0", 1, repo, UpdateChannel.STABLE)?.second
+        assertNotNull(onStable)
+        assertFalse(onStable!!.isUpdateAvailable)
+        assertEquals("v1.0.0", onStable.tagName)
+
+        val onCi = GitHubClient.selectAppUpdateCandidate(releases, "1.0.1-ci.1.aaaaaaa", 2, repo, UpdateChannel.CI)?.second
+        assertNotNull(onCi)
+        assertTrue(onCi!!.isUpdateAvailable)
+        assertTrue(onCi.isPrerelease)
+        assertEquals("v1.0.1-ci.2.bbbbbbb", onCi.tagName)
+
+        val key = UpdateNotifier.notificationKey(UpdateChannel.CI, onCi)
+        assertTrue(UpdateNotifier.shouldNotifyUpdate(UpdateChannel.CI, onCi, ""))
+        assertFalse(UpdateNotifier.shouldNotifyUpdate(UpdateChannel.CI, onCi, key))
+
+        assertTrue(GitHubClient.isAllowedReleaseDownloadUrl("https://github.com/$repo/releases/download/v1.0.0/Kaku-v1.0.0.apk", repo))
+        assertFalse(GitHubClient.isAllowedReleaseDownloadUrl("https://github.com/$repo/releases/download/../evil/a.apk", repo))
+        assertFalse(GitHubClient.isAllowedReleaseDownloadUrl("https://github.com/$repo/releases/download/%2e%2e/a.apk", repo))
+    }
+
+    @Test
+    fun detectDeviceSourceLabelAndBackupAndYamlFlowArrayWork() {
+        assertEquals("AOSPA", ReleaseParser.detectDeviceSourceLabel("AOSPA uvita", "5.10.226-calcite"))
+        assertEquals("Bianca", ReleaseParser.detectDeviceSourceLabel("CP2A.260605.016", "6.6.165-android15-[Re]Shinomiya"))
+        assertEquals("Melt", ReleaseParser.detectDeviceSourceLabel("ArcvelleOS-16", "5.10.226"))
+        assertEquals("LineageOS", ReleaseParser.detectDeviceSourceLabel("lineage_marble-userdebug", "5.10.226"))
+        assertEquals("crDroid", ReleaseParser.detectDeviceSourceLabel("", "5.10.226", "ro.crdroid.version=11.0"))
+        assertEquals("", ReleaseParser.detectDeviceSourceLabel("HyperOS OS3.0.5.0", "5.10.226-android12"))
+
+        val backupScript = FlashEngine.buildBackupPartitionScript("_a", "boot", "/sdcard/x/boot.img")
+        assertTrue(backupScript.contains("EXPECTED_SZ="))
+        assertTrue(backupScript.contains("trap cleanup_tmp EXIT"))
+
+        val partScript = FlashEngine.buildFlashPartitionScript("_a", "boot", "/sdcard/boot.img", 1024L, "b".repeat(64))
+        assertTrue(partScript.contains("cp -Pf"))
+        assertTrue(partScript.contains("became a symlink"))
+
+        val flowYaml = """
+            name: Flow Test # comment
+            on: [push, workflow_dispatch] # inline
+        """.trimIndent()
+        val parsed = WorkflowSchemaParser.parseWorkflowDispatch(flowYaml)
+        assertEquals("Flow Test", parsed.displayName)
+        assertTrue(parsed.supportsDispatch)
+
+        val shortDone = WorkflowRunSummary(id = 12L, name = "Fast", status = "completed", conclusion = "success")
+        assertEquals(listOf(12L), WorkflowNotifier.findTransitionedRuns(mapOf(10L to "completed:success"), listOf(shortDone)).map { it.id })
+        assertFalse(WorkflowNotifier.isTransientWorkerError(IOException("HTTP 404: Not Found")))
+        assertTrue(WorkflowNotifier.isTransientWorkerError(IOException("timeout")))
+    }
+
+    @Test
+    fun workflowNotifierDetectsTransitionsWithoutInitialSpam() {
+        val running = WorkflowRunSummary(id = 10L, name = "Build", status = "in_progress", conclusion = null)
+        val doneOk = running.copy(status = "completed", conclusion = "success")
+        val oldDone = WorkflowRunSummary(id = 9L, name = "Old", status = "completed", conclusion = "success")
+
+        assertTrue(WorkflowNotifier.findTransitionedRuns(emptyMap(), listOf(oldDone, doneOk)).isEmpty())
+
+        val prev = mapOf(9L to "completed:success", 10L to "in_progress:")
+        val transitioned = WorkflowNotifier.findTransitionedRuns(prev, listOf(oldDone, doneOk))
+        assertEquals(listOf(10L), transitioned.map { it.id })
+
+        val merged = WorkflowNotifier.mergeStates(prev, listOf(oldDone, doneOk))
+        assertEquals("completed:success", merged[10L])
+        assertTrue(WorkflowNotifier.findTransitionedRuns(merged, listOf(oldDone, doneOk)).isEmpty())
+    }
+
+    @Test
+    fun actionsModelsDeserializeGitHubPayloads() {
+        val wfJson = """{"total_count":1,"workflows":[{"id":452,"name":"Build Kernel AOSP","path":".github/workflows/build-aosp.yml","state":"active","html_url":"https://github.com/tekocheng/kernel-builder/blob/main/.github/workflows/build-aosp.yml"}]}"""
+        val wfResp = ReleaseParser.json.decodeFromString(GitHubWorkflowsResponse.serializer(), wfJson)
+        assertEquals(1, wfResp.workflows.size)
+        assertEquals("Build Kernel AOSP", wfResp.workflows[0].name)
+
+        val runsJson = """{"total_count":1,"workflow_runs":[{"id":530,"name":"Build","display_title":"Build","head_branch":"main","head_sha":"06cbba2","run_number":24,"status":"in_progress","conclusion":null,"event":"workflow_dispatch","html_url":"https://github.com/tekocheng/kernel-builder/actions/runs/530","created_at":"2026-12-31T21:45:31Z","updated_at":"2026-12-31T21:46:54Z"}]}"""
+        val runsResp = ReleaseParser.json.decodeFromString(WorkflowRunsResponse.serializer(), runsJson)
+        assertEquals(1, runsResp.workflowRuns.size)
+        assertNull(runsResp.workflowRuns[0].conclusion)
+
+        val jobsJson = """{"total_count":1,"jobs":[{"id":99,"name":"Plan","status":"completed","conclusion":"success","html_url":"https://github.com/tekocheng/kernel-builder/actions/runs/530/job/99","steps":[{"name":"Checkout","status":"completed","conclusion":"success","number":1}]}]}"""
+        val jobsResp = ReleaseParser.json.decodeFromString(WorkflowJobsResponse.serializer(), jobsJson)
+        assertEquals(1, jobsResp.jobs[0].steps.size)
+        assertEquals("Checkout", jobsResp.jobs[0].steps[0].name)
+    }
+
+    @Test
+    fun deleteReleaseBlocksProtectedTagsAndBlankPat() {
+        val client = GitHubClient()
+        var blockedTag = false
+        try {
+            kotlinx.coroutines.runBlocking {
+                client.deleteRelease("tekocheng/kernel-builder", "ghp_dummy", 1L, "melt-seed", false)
+            }
+        } catch (e: IOException) {
+            blockedTag = e.message.orEmpty().contains("protected")
+        }
+        assertTrue(blockedTag)
+
+        var blockedBlank = false
+        try {
+            kotlinx.coroutines.runBlocking {
+                client.deleteReleaseAsset("tekocheng/kernel-builder", "   ", 1L)
+            }
+        } catch (e: IOException) {
+            blockedBlank = e.message.orEmpty().contains("PAT")
+        }
+        assertTrue(blockedBlank)
     }
 }

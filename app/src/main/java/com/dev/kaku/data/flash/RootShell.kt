@@ -8,12 +8,15 @@ import java.util.concurrent.TimeUnit
 object RootShell {
     @Volatile
     private var cachedMountMaster: Boolean? = null
+    @Volatile
+    private var lastRootOk: Boolean = false
 
     fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     fun hasRoot(): Boolean {
+        if (!lastRootOk) cachedMountMaster = null
         val out = runCapture("id -u", timeoutSeconds = 6L)
-        return out.any { it.trim() == "0" }
+        return out.any { it.trim() == "0" }.also { lastRootOk = it }
     }
 
     fun runCapture(script: String, timeoutSeconds: Long = 20L): List<String> {

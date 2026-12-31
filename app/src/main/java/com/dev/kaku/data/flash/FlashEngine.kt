@@ -63,17 +63,30 @@ object FlashEngine {
         val androidVer = Build.VERSION.RELEASE.orEmpty().ifBlank { "unknown" }
         val slotSuffix = readProp("ro.boot.slot_suffix").ifBlank { "none" }
         var unameRel = runCatching { Os.uname()?.release.orEmpty() }.getOrDefault("")
-        val romDisplay = listOfNotNull(
+        val hasRoot = RootShell.hasRoot()
+        var rootLabel = "None"
+        var selinux = ""
+        val extraRomTokens = mutableListOf(
+            readProp("ro.build.flavor"),
+            readProp("ro.build.description"),
+            readProp("ro.evolution.version"),
+            readProp("ro.crdroid.version"),
+            readProp("ro.infinity.version"),
+            readProp("ro.lunaris.version"),
+            readProp("ro.pixelos.version"),
+        )
+        var romDisplay = listOfNotNull(
             readProp("ro.aospa.version").takeIf { it.isNotBlank() }?.let { "AOSPA $it" },
+            readProp("ro.evolution.version").takeIf { it.isNotBlank() }?.let { "Evolution X $it" },
+            readProp("ro.crdroid.version").takeIf { it.isNotBlank() }?.let { "crDroid $it" },
+            readProp("ro.infinity.version").takeIf { it.isNotBlank() }?.let { "InfinityX $it" },
+            readProp("ro.lunaris.version").takeIf { it.isNotBlank() }?.let { "Lunaris $it" },
+            readProp("ro.pixelos.version").takeIf { it.isNotBlank() }?.let { "PixelOS $it" },
             readProp("ro.lineage.version").takeIf { it.isNotBlank() }?.let { "LineageOS $it" },
             readProp("ro.mi.os.version.name").takeIf { it.isNotBlank() }?.let { "HyperOS $it" },
             readProp("ro.modversion").takeIf { it.isNotBlank() },
             Build.DISPLAY.orEmpty().takeIf { it.isNotBlank() },
         ).firstOrNull().orEmpty()
-
-        val hasRoot = RootShell.hasRoot()
-        var rootLabel = "None"
-        var selinux = ""
         if (hasRoot) {
             val probe = """
                 if [ -x /data/adb/ksud ]; then
@@ -87,20 +100,26 @@ object FlashEngine {
                 fi
                 echo "UNAME=$(uname -r 2>/dev/null | head -n1)"
                 echo "SELINUX=$(getenforce 2>/dev/null | head -n1)"
+                echo "ROMSIG=$(getprop ro.aospa.version) $(getprop ro.evolution.version) $(getprop ro.crdroid.version) $(getprop ro.infinity.version) $(getprop ro.lunaris.version) $(getprop ro.pixelos.version) $(getprop ro.lineage.version) $(getprop ro.mi.os.version.name) $(getprop ro.modversion) $(getprop ro.build.flavor) $(getprop ro.build.description) $(getprop ro.bootimage.build.fingerprint)"
             """.trimIndent()
             for (line in RootShell.runCapture(probe, timeoutSeconds = 10L)) {
                 when {
                     line.startsWith("ROOT=") -> rootLabel = line.removePrefix("ROOT=").trim().ifBlank { "su" }
                     line.startsWith("UNAME=") -> line.removePrefix("UNAME=").trim().takeIf { it.isNotEmpty() }?.let { unameRel = it }
                     line.startsWith("SELINUX=") -> selinux = line.removePrefix("SELINUX=").trim()
+                    line.startsWith("ROMSIG=") -> line.removePrefix("ROMSIG=").trim().takeIf { it.isNotEmpty() }?.let { extraRomTokens += it }
                 }
             }
         }
+        val extraJoined = extraRomTokens.filter { it.isNotBlank() }.joinToString(" ")
+        val detectedSource = ReleaseParser.detectDeviceSourceLabel(romDisplay, unameRel, extraJoined)
+        if (romDisplay.isBlank() && detectedSource.isNotBlank()) romDisplay = detectedSource
         DeviceInfo(
             codename = codename,
             model = model,
             androidVersion = androidVer,
             romDisplay = romDisplay,
+            detectedRomSource = detectedSource,
             activeSlot = slotSuffix,
             unameRelease = unameRel,
             hasRoot = hasRoot,
@@ -132,17 +151,13 @@ object FlashEngine {
             val cleanExpected = expectedSha256?.trim()?.lowercase(Locale.US).orEmpty()
             val shaVerified = if (SHA256_HEX_RE.matches(cleanExpected)) actualSha == cleanExpected else null
             var hasUpdateBinary = false
-            var isMenuZip = false
-            var hasKsuKo = false
             try {
                 ZipFile(file).use { zf ->
                     val entries = zf.entries()
                     while (entries.hasMoreElements()) {
-                        val name = entries.nextElement().name
-                        when {
-                            name == "META-INF/com/google/android/update-binary" -> hasUpdateBinary = true
-                            name == "bs_patches/managers.txt" || name == "bs_patches/sha1.env" -> isMenuZip = true
-                            name.endsWith("kernelsu.ko") -> hasKsuKo = true
+                        if (entries.nextElement().name == "META-INF/com/google/android/update-binary") {
+                            hasUpdateBinary = true
+                            break
                         }
                     }
                 }
@@ -153,8 +168,6 @@ object FlashEngine {
             }
             FlashZipInspection(
                 hasUpdateBinary = hasUpdateBinary,
-                isMenuZip = isMenuZip,
-                isLkmBundle = hasKsuKo && !hasUpdateBinary,
                 actualSha256 = actualSha,
                 shaVerified = shaVerified,
             )
@@ -268,7 +281,6 @@ object FlashEngine {
             var dtbSize = 0L
             var osVer = ""
             var secPatch = ""
-            var board = ""
             var cmdline = ""
             var kernelCompression = ""
             var avbFlags: Long? = null
@@ -293,7 +305,6 @@ object FlashEngine {
                         val (ov, sp) = decodeOs(u32Le(hdr, 44))
                         osVer = ov
                         secPatch = sp
-                        board = cstr(hdr, 48, 16)
                         cmdline = listOf(cstr(hdr, 64, 512), cstr(hdr, 608, 1024))
                             .filter { it.isNotEmpty() }.joinToString(" ")
                         if (ver == 2) dtbSize = u32Le(hdr, 1648)
@@ -323,7 +334,6 @@ object FlashEngine {
                     pageSize = u32Le(hdr, 12).toInt().takeIf { it in 512..65536 }
                     rSize = u32Le(hdr, 24)
                     cmdline = cstr(hdr, 28, 2048)
-                    board = cstr(hdr, 2080, 16)
                     dtbSize = u32Le(hdr, 2100)
                 }
                 ascii4 == "AVB0" -> {
@@ -429,7 +439,6 @@ object FlashEngine {
                 dtbSize = dtbSize,
                 osVersion = osVer,
                 securityPatch = secPatch,
-                boardName = board,
                 cmdline = cmdline,
                 kernelCompression = kernelCompression,
                 kernelVersionBanner = banner,
@@ -912,7 +921,8 @@ object FlashEngine {
             cleanup() { rm -rf "${'$'}WORK" 2>/dev/null || :; }
             trap cleanup EXIT
             STAGED="${'$'}WORK/image.img"
-            cp -f "${'$'}SRC_IMG" "${'$'}STAGED" 2>/dev/null || { echo "! Failed to stage image."; exit 2; }
+            cp -Pf "${'$'}SRC_IMG" "${'$'}STAGED" 2>/dev/null || { echo "! Failed to stage image."; exit 2; }
+            [ -f "${'$'}STAGED" ] && [ ! -L "${'$'}STAGED" ] || { echo "! Source image became a symlink during staging."; exit 2; }
             chmod 0600 "${'$'}STAGED" 2>/dev/null || :
             STAGED_SHA="${'$'}(sha256sum "${'$'}STAGED" 2>/dev/null | awk '{print ${'$'}1}' | tr 'A-F' 'a-f')"
             if [ -z "${'$'}STAGED_SHA" ] || [ "${'$'}STAGED_SHA" != "${'$'}EXPECTED_SHA" ]; then
@@ -1006,7 +1016,7 @@ object FlashEngine {
             // Root-only backup image path on /sdcard: inspect magic, size, and SHA-256 strictly under root.
             val qPath = RootShell.shellQuote(imgFile.absolutePath)
             val meta = RootShell.runCapture(
-                "[ -f $qPath ] && [ ! -L $qPath ] && printf '%s|%s|%s\n' \"$(wc -c < $qPath | tr -d '[:space:]')\" \"$(sha256sum $qPath | awk '{print $1}' | tr 'A-F' 'a-f')\" \"$(od -An -tx1 -N16 $qPath 2>/dev/null | tr -d ' \\r\\n')\"",
+                "[ -f $qPath ] && [ ! -L $qPath ] && { HDR=\"\$(od -An -tx1 -N16 $qPath 2>/dev/null | tr -d ' \\r\\n')\"; [ -z \"\$HDR\" ] && command -v hexdump >/dev/null 2>&1 && HDR=\"\$(hexdump -n 16 -ve '1/1 \"%02x\"' $qPath 2>/dev/null)\"; printf '%s|%s|%s\\n' \"\$(wc -c < $qPath | tr -d '[:space:]')\" \"\$(sha256sum $qPath | awk '{print \$1}' | tr 'A-F' 'a-f')\" \"\$HDR\"; }",
                 timeoutSeconds = 20L,
             ).firstOrNull().orEmpty().split('|')
             val imgBytes = meta.getOrNull(0)?.toLongOrNull() ?: 0L
@@ -1016,17 +1026,20 @@ object FlashEngine {
                 onLine("! Image missing or unreadable under root: ${imgFile.name}")
                 return@withContext 2
             }
-            if (hexHdr.length >= 8) {
-                val hdrBytes = runCatching {
-                    ByteArray(hexHdr.length / 2) { i -> hexHdr.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
-                }.getOrNull()
-                if (hdrBytes != null) {
-                    val check = inspectPartitionImageHeaderBytes(hdrBytes, part)
-                    if (check.blocked) {
-                        onLine("! ${check.summary}")
-                        return@withContext 4
-                    }
-                }
+            if (hexHdr.length < 8 || hexHdr.length % 2 != 0) {
+                onLine("! Refused: could not read partition image header under root.")
+                return@withContext 4
+            }
+            val hdrBytes = runCatching {
+                ByteArray(hexHdr.length / 2) { i -> hexHdr.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+            }.getOrNull() ?: run {
+                onLine("! Refused: invalid partition image header hex output.")
+                return@withContext 4
+            }
+            val check = inspectPartitionImageHeaderBytes(hdrBytes, part)
+            if (check.blocked) {
+                onLine("! ${check.summary}")
+                return@withContext 4
             }
             if (expectedMaxBytes > 0L && imgBytes > expectedMaxBytes) {
                 onLine("! Image (${ReleaseParser.formatSizeCompact(imgBytes)}) exceeds partition capacity (${ReleaseParser.formatSizeCompact(expectedMaxBytes)}).")

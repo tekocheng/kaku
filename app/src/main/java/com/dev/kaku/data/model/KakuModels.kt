@@ -9,6 +9,17 @@ enum class ThemePreference(val label: String) {
     DARK("Dark"),
 }
 
+enum class NotifyMode(val label: String) {
+    OFF("Off"),
+    FOREGROUND("Foreground"),
+    ALWAYS("Always"),
+}
+
+enum class UpdateChannel(val label: String, val description: String) {
+    STABLE("Stable", "Only tagged stable releases."),
+    CI("CI", "Stable releases and CI pre-releases from main."),
+}
+
 enum class RebootTarget(val label: String, val shellCommand: String) {
     SYSTEM("System", "svc power reboot || reboot"),
     RECOVERY("Recovery", "svc power reboot recovery || reboot recovery"),
@@ -21,6 +32,7 @@ data class DeviceInfo(
     val model: String = "Android",
     val androidVersion: String = "unknown",
     val romDisplay: String = "",
+    val detectedRomSource: String = "",
     val activeSlot: String = "none",
     val unameRelease: String = "",
     val hasRoot: Boolean = false,
@@ -83,8 +95,6 @@ data class ImageHeaderCheck(
 
 data class FlashZipInspection(
     val hasUpdateBinary: Boolean,
-    val isMenuZip: Boolean,
-    val isLkmBundle: Boolean,
     val actualSha256: String,
     val shaVerified: Boolean?,
 )
@@ -104,7 +114,6 @@ data class BootImageInspection(
     val dtbSize: Long = 0L,
     val osVersion: String = "",
     val securityPatch: String = "",
-    val boardName: String = "",
     val cmdline: String = "",
     val kernelCompression: String = "",
     val kernelVersionBanner: String = "",
@@ -165,12 +174,10 @@ data class ReleaseViewItem(
     val managerLabel: String,
     val uname: String,
     val shaMap: Map<String, String>,
-    val primaryAsset: ReleaseAsset?,
     val primarySha256: String,
     val kmiStatus: String,
     val badges: List<String>,
     val cleanNotes: String,
-    val totalDownloads: Int,
     val publishedDate: String,
 )
 
@@ -265,4 +272,6 @@ data class AppUpdateInfo(
     val releaseNotes: String,
     val publishedDate: String,
     val isNewerTagWithoutApk: Boolean = false,
+    val tagName: String = "",
+    val isPrerelease: Boolean = false,
 )

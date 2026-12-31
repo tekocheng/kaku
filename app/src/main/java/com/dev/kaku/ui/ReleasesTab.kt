@@ -80,6 +80,21 @@ fun ReleasesTab(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (state.device.detectedRomSource.isNotBlank()) {
+                    val hasMatch = state.releases.any { it.sourceLabel == state.device.detectedRomSource }
+                    val note = when {
+                        state.releases.isEmpty() -> "Detected ROM: ${state.device.detectedRomSource}"
+                        hasMatch && state.releaseSourceFilter == state.device.detectedRomSource ->
+                            "Auto-filtered to detected ROM: ${state.device.detectedRomSource}"
+                        hasMatch -> "Detected ROM: ${state.device.detectedRomSource}"
+                        else -> "Detected ROM: ${state.device.detectedRomSource} (no matching releases)"
+                    }
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -156,12 +171,15 @@ fun ReleasesTab(
                 ReleaseCard(
                     item = item,
                     hasRoot = state.device.hasRoot,
+                    hasPat = state.hasPat,
                     downloading = state.activeDownloadName != null,
                     onDownload = { asset, sha, flash -> vm.downloadReleaseAsset(asset, sha, flash) },
                     onCopySha = { sha ->
                         clipboard.setText(AnnotatedString(sha))
                         vm.notifyUser("SHA-256 copied.")
                     },
+                    onDeleteAsset = { asset -> vm.requestDeleteAsset(item.release.tagName, asset) },
+                    onDeleteRelease = { vm.requestDeleteRelease(item) },
                 )
             }
         }
@@ -175,9 +193,12 @@ fun ReleasesTab(
 private fun ReleaseCard(
     item: ReleaseViewItem,
     hasRoot: Boolean,
+    hasPat: Boolean,
     downloading: Boolean,
     onDownload: (com.dev.kaku.data.model.ReleaseAsset, String, Boolean) -> Unit,
     onCopySha: (String) -> Unit,
+    onDeleteAsset: (com.dev.kaku.data.model.ReleaseAsset) -> Unit,
+    onDeleteRelease: () -> Unit,
 ) {
     var notesExpanded by remember(item.release.id) { mutableStateOf(false) }
 
@@ -233,16 +254,33 @@ private fun ReleaseCard(
                                     Text("Copy SHA-256")
                                 }
                             }
+                            if (hasPat) {
+                                TextButton(onClick = { onDeleteAsset(asset) }) {
+                                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            if (item.cleanNotes.isNotBlank()) {
-                TextButton(onClick = { notesExpanded = !notesExpanded }) {
-                    Text(if (notesExpanded) "Hide notes" else "Show notes")
+            if (item.cleanNotes.isNotBlank() || hasPat) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    if (item.cleanNotes.isNotBlank()) {
+                        TextButton(onClick = { notesExpanded = !notesExpanded }) {
+                            Text(if (notesExpanded) "Hide notes" else "Show notes")
+                        }
+                    }
+                    if (hasPat) {
+                        TextButton(onClick = onDeleteRelease) {
+                            Text("Delete release", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
-                if (notesExpanded) {
+                if (notesExpanded && item.cleanNotes.isNotBlank()) {
                     Text(
                         text = item.cleanNotes.take(2400),
                         style = MaterialTheme.typography.bodySmall,

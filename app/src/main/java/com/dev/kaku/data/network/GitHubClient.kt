@@ -5,6 +5,7 @@ import com.dev.kaku.data.model.AppUpdateInfo
 import com.dev.kaku.data.model.GitHubRelease
 import com.dev.kaku.data.model.GitHubWorkflowsResponse
 import com.dev.kaku.data.model.ReleaseViewItem
+import com.dev.kaku.data.model.UpdateChannel
 import com.dev.kaku.data.model.WorkflowDefinition
 import com.dev.kaku.data.model.WorkflowJobSummary
 import com.dev.kaku.data.model.WorkflowJobsResponse
@@ -236,47 +237,96 @@ class GitHubClient {
             postAction(buildRepoApiUrl(repo, listOf("actions", "runs", runId.toString(), suffix)), clean, "{}", repo)
         }
 
+    suspend fun deleteReleaseAsset(repo: String, token: String, assetId: Long): Unit =
+        withContext(Dispatchers.IO) {
+            val clean = sanitizePat(token)
+            if (clean.isBlank()) throw IOException("Add a GitHub PAT in Settings (Contents: Read & write) to delete assets.")
+            require(assetId > 0L) { "Invalid release asset ID." }
+            deleteAction(
+                url = buildRepoApiUrl(repo, listOf("releases", "assets", assetId.toString())),
+                token = clean,
+                repo = repo,
+                requiredPermissions = "Contents: Read & write",
+            )
+        }
+
+    suspend fun deleteRelease(
+        repo: String,
+        token: String,
+        releaseId: Long,
+        tagName: String,
+        deleteTag: Boolean,
+    ): Unit = withContext(Dispatchers.IO) {
+        val clean = sanitizePat(token)
+        if (clean.isBlank()) throw IOException("Add a GitHub PAT in Settings (Contents: Read & write) to delete releases.")
+        if (tagName.trim().lowercase(Locale.US) in ReleaseParser.IGNORED_TAGS) {
+            throw IOException("Refused to delete protected internal release '$tagName'.")
+        }
+        require(releaseId > 0L) { "Invalid release ID." }
+        deleteAction(
+            url = buildRepoApiUrl(repo, listOf("releases", releaseId.toString())),
+            token = clean,
+            repo = repo,
+            requiredPermissions = "Contents: Read & write",
+        )
+        if (deleteTag && tagName.isNotBlank()) {
+            val tagSegments = tagName.trim().split('/').filter { it.isNotEmpty() }
+            if (tagSegments.isNotEmpty()) {
+                deleteAction(
+                    url = buildRepoApiUrl(repo, listOf("git", "refs", "tags") + tagSegments),
+                    token = clean,
+                    repo = repo,
+                    requiredPermissions = "Contents: Read & write",
+                    ignoreNotFound = true,
+                )
+            }
+        }
+    }
+
     suspend fun checkAppUpdate(
         currentVersion: String,
         currentVersionCode: Int,
         appRepo: String,
+        channel: UpdateChannel = UpdateChannel.STABLE,
         token: String = "",
     ): AppUpdateInfo = withContext(Dispatchers.IO) {
-        val url = buildRepoApiUrl(appRepo, listOf("releases", "latest"))
-        val body = executeGetWithPublicFallback(url, token, appRepo, "Contents: Read")
-        val rel = json.decodeFromString(GitHubRelease.serializer(), body)
-        val relBody = rel.body.orEmpty()
-        val latestVer = rel.tagName.trim().trimStart('v', 'V')
-        val releaseVersionCode = VERSION_CODE_MARKER_RE.find(relBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val apkAsset = rel.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
-        val shaAsset = rel.assets.firstOrNull { it.name.equals("SHA256SUMS.txt", ignoreCase = true) }
-        val expectedSha = if (apkAsset != null && shaAsset != null) {
+        val releases = if (channel == UpdateChannel.STABLE) {
+            val url = buildRepoApiUrl(appRepo, listOf("releases", "latest"))
+            val body = executeGetWithPublicFallback(url, token, appRepo, "Contents: Read")
+            listOf(json.decodeFromString(GitHubRelease.serializer(), body))
+        } else {
+            val url = buildRepoApiUrl(appRepo, listOf("releases"), mapOf("per_page" to "20"))
+            val body = executeGetWithPublicFallback(url, token, appRepo, "Contents: Read")
+            json.decodeFromString(ListSerializer(GitHubRelease.serializer()), body)
+        }
+        val selected = selectAppUpdateCandidate(releases, currentVersion, currentVersionCode, appRepo, channel)
+            ?: return@withContext AppUpdateInfo(
+                currentVersion = currentVersion,
+                latestVersion = currentVersion,
+                isUpdateAvailable = false,
+                releaseTitle = "",
+                releaseUrl = "https://github.com/$appRepo/releases",
+                apkName = "",
+                apkDownloadUrl = "",
+                apkSizeBytes = 0L,
+                expectedSha256 = "",
+                releaseNotes = "",
+                publishedDate = "",
+            )
+        val (rel, baseInfo) = selected
+        val shaAsset = rel.assets.firstOrNull {
+            it.name.equals("SHA256SUMS.txt", ignoreCase = true) ||
+                it.name.equals("${baseInfo.apkName}.sha256", ignoreCase = true)
+        }
+        val expectedSha = if (baseInfo.apkName.isNotBlank() && shaAsset != null && isAllowedReleaseDownloadUrl(shaAsset.downloadUrl, appRepo)) {
             runCatching {
                 val shaText = executeGet(shaAsset.downloadUrl, "", noCache = true, maxBytes = 64L * 1024L)
-                WorkflowSchemaParser.parseSha256Sums(shaText, apkAsset.name)
+                WorkflowSchemaParser.parseSha256Sums(shaText, baseInfo.apkName)
             }.getOrDefault("")
         } else {
             ""
         }
-        val isNewer = if (releaseVersionCode != null && releaseVersionCode > 0) {
-            releaseVersionCode > currentVersionCode
-        } else {
-            ReleaseParser.compareSemver(currentVersion, latestVer) < 0
-        }
-        AppUpdateInfo(
-            currentVersion = currentVersion,
-            latestVersion = latestVer,
-            isUpdateAvailable = isNewer && apkAsset != null,
-            releaseTitle = rel.name?.ifBlank { rel.tagName } ?: rel.tagName,
-            releaseUrl = rel.htmlUrl.ifBlank { "https://github.com/$appRepo/releases/latest" },
-            apkName = apkAsset?.name.orEmpty(),
-            apkDownloadUrl = apkAsset?.downloadUrl.orEmpty(),
-            apkSizeBytes = apkAsset?.size ?: 0L,
-            expectedSha256 = expectedSha,
-            releaseNotes = ReleaseParser.stripMarkers(relBody),
-            publishedDate = (rel.publishedAt ?: rel.createdAt).orEmpty().take(10),
-            isNewerTagWithoutApk = isNewer && apkAsset == null,
-        )
+        baseInfo.copy(expectedSha256 = expectedSha)
     }
 
     private fun postAction(url: String, token: String, payload: String, repo: String) {
@@ -291,6 +341,28 @@ class GitHubClient {
             if (!resp.isSuccessful) {
                 val errBody = KakuHttp.readBoundedString(resp, MAX_ERROR_BODY_BYTES, "GitHub error")
                 throw IOException(formatError(resp.code, errBody, repo, true, "Actions: Read & write"))
+            }
+        }
+    }
+
+    private fun deleteAction(
+        url: String,
+        token: String,
+        repo: String,
+        requiredPermissions: String,
+        ignoreNotFound: Boolean = false,
+    ) {
+        KakuHttp.execute(
+            url = url,
+            method = "DELETE",
+            headers = buildHeaders(token),
+            connectTimeoutMs = 20_000,
+            readTimeoutMs = 60_000,
+        ).use { resp ->
+            if (ignoreNotFound && resp.code == 404) return
+            if (!resp.isSuccessful) {
+                val errBody = KakuHttp.readBoundedString(resp, MAX_ERROR_BODY_BYTES, "GitHub error")
+                throw IOException(formatError(resp.code, errBody, repo, true, requiredPermissions))
             }
         }
     }
@@ -311,7 +383,11 @@ class GitHubClient {
                     exc.message.orEmpty().contains("HTTP 404")
                 )
             if (shouldRetry) {
-                executeGet(url, "", noCache = true, repo = repo, requiredPermissions = requiredPermissions)
+                try {
+                    executeGet(url, "", noCache = true, repo = repo, requiredPermissions = requiredPermissions)
+                } catch (_: IOException) {
+                    throw exc
+                }
             } else {
                 throw exc
             }
@@ -397,6 +473,63 @@ class GitHubClient {
 
         fun isValidWorkflowFile(fileName: String): Boolean =
             WORKFLOW_FILE_RE.matches(fileName.trim()) && !fileName.contains("..")
+
+        fun isAllowedReleaseDownloadUrl(url: String, appRepo: String): Boolean {
+            if (!url.startsWith("https://github.com/$appRepo/releases/download/")) return false
+            val uri = runCatching { KakuHttp.parseHttpsUri(url) }.getOrNull() ?: return false
+            if (!KakuHttp.isAllowedHttpsUri(uri, setOf("github.com"))) return false
+            val rawPath = uri.rawPath.orEmpty()
+            val lower = rawPath.lowercase(Locale.ROOT)
+            if ("%2e" in lower || "%2f" in lower || "%5c" in lower || '\\' in rawPath) return false
+            return rawPath.split('/').none { it == ".." }
+        }
+
+        fun selectAppUpdateCandidate(
+            releases: List<GitHubRelease>,
+            currentVersion: String,
+            currentVersionCode: Int,
+            appRepo: String,
+            channel: UpdateChannel,
+        ): Pair<GitHubRelease, AppUpdateInfo>? {
+            val eligible = releases.filter { rel ->
+                if (rel.draft) return@filter false
+                val isPre = rel.prerelease || ReleaseParser.isPrereleaseVersion(rel.tagName)
+                channel == UpdateChannel.CI || !isPre
+            }
+            if (eligible.isEmpty()) return null
+            // Order deterministically by semver so mixed marker/non-marker lists stay transitive.
+            val best = eligible.maxWithOrNull { a, b ->
+                ReleaseParser.compareSemver(a.tagName, b.tagName)
+            } ?: return null
+            val relBody = best.body.orEmpty()
+            val latestVer = best.tagName.trim().trimStart('v', 'V')
+            val releaseVersionCode = VERSION_CODE_MARKER_RE.find(relBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val apkAsset = best.assets.firstOrNull {
+                it.name.endsWith(".apk", ignoreCase = true) && isAllowedReleaseDownloadUrl(it.downloadUrl, appRepo)
+            }
+            val isNewer = if (releaseVersionCode != null && releaseVersionCode > 0) {
+                releaseVersionCode > currentVersionCode
+            } else {
+                ReleaseParser.compareSemver(currentVersion, latestVer) < 0
+            }
+            val isPre = best.prerelease || ReleaseParser.isPrereleaseVersion(best.tagName)
+            return best to AppUpdateInfo(
+                currentVersion = currentVersion,
+                latestVersion = latestVer,
+                isUpdateAvailable = isNewer && apkAsset != null,
+                releaseTitle = best.name?.ifBlank { best.tagName } ?: best.tagName,
+                releaseUrl = best.htmlUrl.ifBlank { "https://github.com/$appRepo/releases/tag/${best.tagName}" },
+                apkName = apkAsset?.name.orEmpty(),
+                apkDownloadUrl = apkAsset?.downloadUrl.orEmpty(),
+                apkSizeBytes = apkAsset?.size ?: 0L,
+                expectedSha256 = "",
+                releaseNotes = ReleaseParser.stripMarkers(relBody),
+                publishedDate = (best.publishedAt ?: best.createdAt).orEmpty().take(10),
+                isNewerTagWithoutApk = isNewer && apkAsset == null,
+                tagName = best.tagName,
+                isPrerelease = isPre,
+            )
+        }
 
         fun buildRepoApiUrl(
             repo: String,
