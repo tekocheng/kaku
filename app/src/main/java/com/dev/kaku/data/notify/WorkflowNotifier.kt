@@ -130,8 +130,10 @@ object WorkflowNotifier {
                 builder.addAction(0, "Open logs", logsPending)
             }
 
-            runCatching {
+            try {
                 manager.notify(reqCode and 0x7FFFFFFF, builder.build())
+            } catch (_: SecurityException) {
+                // Ignored if POST_NOTIFICATIONS is revoked between check and notify.
             }
         }
     }

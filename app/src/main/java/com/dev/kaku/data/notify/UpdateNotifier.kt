@@ -92,8 +92,10 @@ object UpdateNotifier {
             builder.addAction(0, "Open release", relPending)
         }
 
-        runCatching {
+        try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
+        } catch (_: SecurityException) {
+            // Ignored if POST_NOTIFICATIONS is revoked between check and notify.
         }
     }
 }
