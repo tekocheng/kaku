@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Kaku"
+rootProject.name = "Bootkit"
 include(":app")

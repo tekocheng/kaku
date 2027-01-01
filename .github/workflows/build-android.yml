@@ -1,4 +1,4 @@
-name: Build Kaku APK
+name: Build Bootkit APK
 
 on:
   push:
@@ -16,17 +16,17 @@ jobs:
   release:
     uses: tekocheng/android-ci/.github/workflows/android-release.yml@v1
     with:
-      app_name: Kaku
-      artifact_prefix: kaku
-      apk_name_pattern: "Kaku-v{version}.apk"
+      app_name: Bootkit
+      artifact_prefix: bootkit
+      apk_name_pattern: "Bootkit-v{version}.apk"
       gradle_version: "9.7.1"
-      signing_env_prefix: "KAKU_"
+      signing_env_prefix: "BOOTKIT_"
       version_pass_mode: gradle_prop
       checksum_mode: sums
       run_lint: true
       include_version_code_marker: true
     secrets:
-      KEYSTORE_BASE64: ${{ secrets.KAKU_KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.KAKU_KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KAKU_KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KAKU_KEY_PASSWORD }}
+      KEYSTORE_BASE64: ${{ secrets.BOOTKIT_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.BOOTKIT_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.BOOTKIT_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.BOOTKIT_KEY_PASSWORD }}

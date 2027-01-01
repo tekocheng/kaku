@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.dev.kaku"
+    namespace = "com.dev.bootkit"
     compileSdk = 37
 
     val baseVersion = "1.0.1"
@@ -13,7 +13,7 @@ android {
     val overrideVersionCode = (project.findProperty("versionCode") as? String)?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 
     defaultConfig {
-        applicationId = "com.dev.kaku"
+        applicationId = "com.dev.bootkit"
         minSdk = 26
         targetSdk = 35
         versionCode = overrideVersionCode ?: 2
@@ -25,14 +25,14 @@ android {
         localeFilters += listOf("en")
     }
 
-    val ksFile = System.getenv("KAKU_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
-    val ksPass = System.getenv("KAKU_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-    val keyAliasEnv = System.getenv("KAKU_KEY_ALIAS")?.takeIf { it.isNotBlank() }
-    val keyPassEnv = System.getenv("KAKU_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    val ksFile = System.getenv("BOOTKIT_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+    val ksPass = System.getenv("BOOTKIT_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val keyAliasEnv = System.getenv("BOOTKIT_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val keyPassEnv = System.getenv("BOOTKIT_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
     val anySigningEnv = listOf(ksFile, ksPass, keyAliasEnv, keyPassEnv).any { it != null }
     val allSigningEnv = listOf(ksFile, ksPass, keyAliasEnv, keyPassEnv).all { it != null }
     if (anySigningEnv && !allSigningEnv) {
-        error("Incomplete KAKU_* signing environment variables; set all four or none.")
+        error("Incomplete BOOTKIT_* signing environment variables; set all four or none.")
     }
 
     signingConfigs {
