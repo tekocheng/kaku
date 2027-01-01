@@ -3,7 +3,6 @@ package com.dev.kaku.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -170,7 +169,7 @@ fun ActionsTab(
         // Overlay progress on the divider so the LazyColumn below never relayouts while sliding.
         Box(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            AnimatedVisibility(
+            androidx.compose.animation.AnimatedVisibility(
                 visible = state.actionsLoading,
                 enter = fadeIn(tween(150)),
                 exit = fadeOut(tween(120)),
