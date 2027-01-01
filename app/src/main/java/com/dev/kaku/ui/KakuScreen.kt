@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -54,13 +55,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dev.kaku.BuildConfig
+import com.dev.kaku.R
 import com.dev.kaku.data.model.BootImageInspection
 import com.dev.kaku.data.model.RebootTarget
 import com.dev.kaku.data.model.UpdateChannel
@@ -512,36 +514,36 @@ private fun RebootSheet(
 @Composable
 private fun KakuMonogram() {
     val arcColor = MaterialTheme.colorScheme.primary
-    val coreColor = MaterialTheme.colorScheme.onBackground
+    val kanjiColor = MaterialTheme.colorScheme.onBackground
     val sealColor = Color(0xFFD14B3A)
-    Canvas(modifier = Modifier.size(30.dp)) {
-        val w = size.width
-        val stroke = w * 0.085f
-        drawArc(
-            color = arcColor,
-            startAngle = -42f,
-            sweepAngle = 292f,
-            useCenter = false,
-            topLeft = Offset(stroke, stroke),
-            size = Size(w - stroke * 2, w - stroke * 2),
-            style = Stroke(width = stroke, cap = StrokeCap.Round),
-        )
-        drawCircle(
-            color = coreColor,
-            radius = w * 0.19f,
-            style = Stroke(width = stroke * 0.85f),
-        )
-        val sq = w * 0.14f
-        drawRoundRect(
-            color = coreColor,
-            topLeft = Offset((w - sq) / 2f, (w - sq) / 2f),
-            size = Size(sq, sq),
-            cornerRadius = CornerRadius(sq * 0.25f, sq * 0.25f),
-        )
-        drawCircle(
-            color = sealColor,
-            radius = w * 0.08f,
-            center = Offset(w * 0.78f, w * 0.24f),
+    Box(
+        modifier = Modifier.size(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val stroke = w * 0.08f
+            val r = (w - stroke * 2f) / 2f
+            drawArc(
+                color = arcColor,
+                startAngle = 25f,
+                sweepAngle = 291f,
+                useCenter = false,
+                topLeft = Offset(stroke, stroke),
+                size = Size(w - stroke * 2f, w - stroke * 2f),
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+            )
+            drawCircle(
+                color = sealColor,
+                radius = w * 0.075f,
+                center = Offset(w / 2f + r * 0.754f, w / 2f - r * 0.421f),
+            )
+        }
+        Icon(
+            painter = painterResource(R.drawable.ic_kaku_kanji),
+            contentDescription = null,
+            tint = kanjiColor,
+            modifier = Modifier.size(26.dp),
         )
     }
 }
