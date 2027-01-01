@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -81,9 +82,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -100,6 +104,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import com.dev.kaku.BuildConfig
 import com.dev.kaku.R
 import com.dev.kaku.data.model.BootImageInspection
@@ -122,7 +127,7 @@ private val NAV_TABS = listOf(
 
 private val PagerSpringSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = Spring.StiffnessMediumLow,
+    stiffness = Spring.StiffnessMedium,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,10 +140,12 @@ fun KakuRoot(
     var showUpdatesSheet by remember { mutableStateOf(false) }
     var showRebootSheet by remember { mutableStateOf(false) }
     var pagesWarm by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(
         initialPage = state.selectedTab.coerceIn(0, NAV_TABS.lastIndex),
         pageCount = { NAV_TABS.size },
     )
+    var lastSyncedPage by remember { mutableIntStateOf(pagerState.settledPage) }
     val latestSelectedTab by rememberUpdatedState(state.selectedTab)
 
     // Warm sibling pages after first frame so swipes never stall during initial launch.
@@ -148,20 +155,25 @@ fun KakuRoot(
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { settled ->
+                lastSyncedPage = settled
                 if (settled != latestSelectedTab) vm.selectTab(settled)
             }
     }
 
+    // Only react to external tab changes (notification intents), never settledPage echoes.
     LaunchedEffect(state.selectedTab) {
         val target = state.selectedTab.coerceIn(0, NAV_TABS.lastIndex)
-        if (pagerState.settledPage != target || pagerState.currentPageOffsetFraction != 0f) {
+        if (target != lastSyncedPage) {
             pagerState.animateScrollToPage(target, animationSpec = PagerSpringSpec)
         }
     }
 
-    BackHandler(enabled = state.selectedTab != 0) {
-        vm.selectTab(0)
-    }
+    KakuBackHandler(
+        pagerState = pagerState,
+        onBackToFlash = {
+            scope.launch { pagerState.animateScrollToPage(0, animationSpec = PagerSpringSpec) }
+        },
+    )
 
     LaunchedEffect(state.noticeMessage) {
         val msg = state.noticeMessage ?: return@LaunchedEffect
@@ -177,8 +189,56 @@ fun KakuRoot(
     } == true
     val hasAppUpdate = state.updateInfo?.isUpdateAvailable == true
     val horizontalInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
-    val visualTab = pagerState.currentPage
-    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val imeInsets = WindowInsets.ime
+    val density = LocalDensity.current
+    val imeOpen by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+
+    val slotsState = SlotsTabState(
+        device = state.device,
+        slots = state.slots,
+        backups = state.backups,
+        deviceLoading = state.deviceLoading,
+        deviceError = state.deviceError,
+    )
+    val releasesState = ReleasesTabState(
+        repo = state.repo,
+        hasPat = state.hasPat,
+        hasRoot = state.device.hasRoot,
+        detectedRomSource = state.device.detectedRomSource,
+        releases = state.releases,
+        releasesLoading = state.releasesLoading,
+        releasesError = state.releasesError,
+        releaseSearch = state.releaseSearch,
+        releaseSourceFilter = state.releaseSourceFilter,
+        activeDownloadName = state.activeDownloadName,
+        downloadProgress = state.downloadProgress,
+    )
+    val actionsState = ActionsTabState(
+        repo = state.repo,
+        hasPat = state.hasPat,
+        runs = state.runs,
+        workflows = state.workflows,
+        actionsLoading = state.actionsLoading,
+        runsError = state.runsError,
+        workflowsError = state.workflowsError,
+        workflowCategoryFilter = state.workflowCategoryFilter,
+        jobsByRunId = state.jobsByRunId,
+        loadingJobsRunId = state.loadingJobsRunId,
+    )
+    val settingsState = SettingsTabState(
+        repo = state.repo,
+        hasPat = state.hasPat,
+        tokenStatus = state.tokenStatus,
+        tokenChecking = state.tokenChecking,
+        workflowNotifyMode = state.workflowNotifyMode,
+        updateNotifyMode = state.updateNotifyMode,
+        themePreference = state.themePreference,
+        dynamicColor = state.dynamicColor,
+        updateInfo = state.updateInfo,
+        updateChannel = state.updateChannel,
+    )
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -191,52 +251,16 @@ fun KakuRoot(
                 enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeIn(tween(150)),
                 exit = shrinkVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(120)),
             ) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    windowInsets = NavigationBarDefaults.windowInsets.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
-                ) {
-                    NAV_TABS.forEachIndexed { idx, spec ->
-                        val selected = visualTab == idx
-                        val dotColor = if (idx == 2) {
-                            when {
-                                hasActiveRun -> MaterialTheme.colorScheme.primary
-                                latestRunFailed -> MaterialTheme.colorScheme.error
-                                else -> null
-                            }
-                        } else null
-                        val tabA11y = when {
-                            idx == 2 && hasActiveRun -> "${spec.label}, active run"
-                            idx == 2 && latestRunFailed -> "${spec.label}, latest run failed"
-                            else -> spec.label
+                KakuBottomBar(
+                    pagerState = pagerState,
+                    hasActiveRun = hasActiveRun,
+                    latestRunFailed = latestRunFailed,
+                    onSelectTab = { idx ->
+                        if (pagerState.targetPage != idx || pagerState.isScrollInProgress) {
+                            scope.launch { pagerState.animateScrollToPage(idx, animationSpec = PagerSpringSpec) }
                         }
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = { if (state.selectedTab != idx) vm.selectTab(idx) },
-                            modifier = Modifier.semantics { contentDescription = tabA11y },
-                            icon = {
-                                BadgedBox(
-                                    badge = {
-                                        if (dotColor != null) {
-                                            Badge(containerColor = dotColor)
-                                        }
-                                    },
-                                ) {
-                                    Icon(
-                                        imageVector = if (selected) spec.selectedIcon else spec.unselectedIcon,
-                                        contentDescription = null,
-                                    )
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = spec.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                        )
-                    }
-                }
+                    },
+                )
             }
         },
     ) { innerPadding ->
@@ -248,96 +272,23 @@ fun KakuRoot(
                 .statusBarsPadding()
                 .windowInsetsPadding(horizontalInsets),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    KakuMonogram()
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Kaku",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                        val subtitle = when (visualTab) {
-                            0 -> if (state.device.codename != "unknown") {
-                                "${state.device.codename} · ${if (state.device.hasRoot) state.device.rootLabel else "No root"}"
-                            } else "Kernel flasher"
-                            1, 2 -> state.repo
-                            else -> "v${BuildConfig.VERSION_NAME}"
-                        }
-                        AnimatedContent(
-                            targetState = subtitle,
-                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
-                            label = "headerSubtitle",
-                        ) { text ->
-                            Text(
-                                text = text,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+            KakuTopBar(
+                pagerState = pagerState,
+                deviceCodename = state.device.codename,
+                deviceHasRoot = state.device.hasRoot,
+                deviceRootLabel = state.device.rootLabel,
+                repo = state.repo,
+                hasAppUpdate = hasAppUpdate,
+                onOpenUpdates = { showUpdatesSheet = true },
+                onOpenReboot = { showRebootSheet = true },
+                onRefresh = { tab ->
+                    when (tab) {
+                        0 -> vm.refreshDevice()
+                        1 -> vm.refreshReleases()
+                        2 -> vm.refreshActions()
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { showUpdatesSheet = true }) {
-                        BadgedBox(
-                            badge = {
-                                if (hasAppUpdate) {
-                                    Badge(containerColor = MaterialTheme.colorScheme.primary)
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SystemUpdate,
-                                contentDescription = if (hasAppUpdate) "App updates, update available" else "App updates",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    if (state.device.hasRoot) {
-                        IconButton(onClick = { showRebootSheet = true }) {
-                            Icon(
-                                imageVector = Icons.Rounded.PowerSettingsNew,
-                                contentDescription = "Reboot options",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    AnimatedVisibility(
-                        visible = visualTab != 3,
-                        enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.85f),
-                        exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f),
-                    ) {
-                        IconButton(
-                            onClick = {
-                                when (visualTab) {
-                                    0 -> vm.refreshDevice()
-                                    1 -> vm.refreshReleases()
-                                    2 -> vm.refreshActions()
-                                }
-                            },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Refresh current view",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
+                },
+            )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -346,6 +297,7 @@ fun KakuRoot(
                 beyondViewportPageCount = if (pagesWarm) 3 else 0,
                 flingBehavior = PagerDefaults.flingBehavior(
                     state = pagerState,
+                    snapPositionalThreshold = 0.25f,
                     snapAnimationSpec = PagerSpringSpec,
                 ),
                 modifier = Modifier
@@ -353,11 +305,11 @@ fun KakuRoot(
                     .fillMaxWidth(),
             ) { page ->
                 when (page) {
-                    0 -> SlotsTab(state = state, vm = vm)
-                    1 -> ReleasesTab(state = state, vm = vm)
-                    2 -> ActionsTab(state = state, vm = vm)
+                    0 -> SlotsTab(state = slotsState, vm = vm)
+                    1 -> ReleasesTab(state = releasesState, vm = vm)
+                    2 -> ActionsTab(state = actionsState, vm = vm)
                     3 -> SettingsTab(
-                        state = state,
+                        state = settingsState,
                         vm = vm,
                         onOpenUpdates = { showUpdatesSheet = true },
                     )
@@ -415,6 +367,168 @@ fun KakuRoot(
             onDismiss = vm::dismissDispatchDialog,
             onDispatch = { inputs -> vm.dispatchWorkflow(wf, inputs) },
         )
+    }
+}
+
+@Composable
+private fun KakuBackHandler(
+    pagerState: PagerState,
+    onBackToFlash: () -> Unit,
+) {
+    val canGoBack by remember(pagerState) { derivedStateOf { pagerState.targetPage != 0 } }
+    BackHandler(enabled = canGoBack, onBack = onBackToFlash)
+}
+
+@Composable
+private fun KakuBottomBar(
+    pagerState: PagerState,
+    hasActiveRun: Boolean,
+    latestRunFailed: Boolean,
+    onSelectTab: (Int) -> Unit,
+) {
+    val visualTab by remember(pagerState) { derivedStateOf { pagerState.targetPage } }
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        windowInsets = NavigationBarDefaults.windowInsets.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+    ) {
+        NAV_TABS.forEachIndexed { idx, spec ->
+            val selected = visualTab == idx
+            val dotColor = if (idx == 2) {
+                when {
+                    hasActiveRun -> MaterialTheme.colorScheme.primary
+                    latestRunFailed -> MaterialTheme.colorScheme.error
+                    else -> null
+                }
+            } else null
+            val tabA11y = when {
+                idx == 2 && hasActiveRun -> "${spec.label}, active run"
+                idx == 2 && latestRunFailed -> "${spec.label}, latest run failed"
+                else -> spec.label
+            }
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelectTab(idx) },
+                modifier = Modifier.semantics { contentDescription = tabA11y },
+                icon = {
+                    BadgedBox(
+                        badge = {
+                            if (dotColor != null) {
+                                Badge(containerColor = dotColor)
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (selected) spec.selectedIcon else spec.unselectedIcon,
+                            contentDescription = null,
+                        )
+                    }
+                },
+                label = {
+                    Text(
+                        text = spec.label,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun KakuTopBar(
+    pagerState: PagerState,
+    deviceCodename: String,
+    deviceHasRoot: Boolean,
+    deviceRootLabel: String,
+    repo: String,
+    hasAppUpdate: Boolean,
+    onOpenUpdates: () -> Unit,
+    onOpenReboot: () -> Unit,
+    onRefresh: (Int) -> Unit,
+) {
+    val visualTab by remember(pagerState) { derivedStateOf { pagerState.targetPage } }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+        ) {
+            KakuMonogram()
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Kaku",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                val subtitle = when (visualTab) {
+                    0 -> if (deviceCodename != "unknown") {
+                        "$deviceCodename · ${if (deviceHasRoot) deviceRootLabel else "No root"}"
+                    } else "Kernel flasher"
+                    1, 2 -> repo
+                    else -> "v${BuildConfig.VERSION_NAME}"
+                }
+                AnimatedContent(
+                    targetState = subtitle,
+                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                    label = "headerSubtitle",
+                ) { text ->
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onOpenUpdates) {
+                BadgedBox(
+                    badge = {
+                        if (hasAppUpdate) {
+                            Badge(containerColor = MaterialTheme.colorScheme.primary)
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SystemUpdate,
+                        contentDescription = if (hasAppUpdate) "App updates, update available" else "App updates",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (deviceHasRoot) {
+                IconButton(onClick = onOpenReboot) {
+                    Icon(
+                        imageVector = Icons.Rounded.PowerSettingsNew,
+                        contentDescription = "Reboot options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = visualTab != 3,
+                enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.85f),
+                exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f),
+            ) {
+                IconButton(onClick = { onRefresh(visualTab) }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Refresh current view",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 

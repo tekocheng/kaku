@@ -9,10 +9,8 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -79,10 +77,23 @@ import com.dev.kaku.data.model.WorkflowJobSummary
 import com.dev.kaku.data.model.WorkflowRunSummary
 import com.dev.kaku.data.parser.WorkflowSchemaParser
 
+data class ActionsTabState(
+    val repo: String,
+    val hasPat: Boolean,
+    val runs: List<WorkflowRunSummary>,
+    val workflows: List<WorkflowDefinition>,
+    val actionsLoading: Boolean,
+    val runsError: String?,
+    val workflowsError: String?,
+    val workflowCategoryFilter: String,
+    val jobsByRunId: Map<Long, List<WorkflowJobSummary>>,
+    val loadingJobsRunId: Long?,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActionsTab(
-    state: KakuUiState,
+    state: ActionsTabState,
     vm: KakuViewModel,
 ) {
     val context = LocalContext.current
@@ -156,15 +167,17 @@ fun ActionsTab(
             }
         }
 
-        AnimatedVisibility(
-            visible = state.actionsLoading,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
-        ) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        // Overlay progress on the divider so the LazyColumn below never relayouts while sliding.
+        Box(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            AnimatedVisibility(
+                visible = state.actionsLoading,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
+            ) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
         }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         AnimatedContent(
             targetState = section,

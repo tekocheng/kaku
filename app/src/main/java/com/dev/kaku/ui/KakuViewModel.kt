@@ -35,6 +35,8 @@ import com.dev.kaku.data.parser.ReleaseParser
 import com.dev.kaku.data.storage.KakuStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -601,8 +603,11 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
         val token = store.getGitHubPat()
         viewModelScope.launch {
             _uiState.update { it.copy(actionsLoading = true, workflowsError = null, runsError = null) }
-            val wfRes = runCatching { github.fetchRepositoryWorkflows(repo, token) }
-            val runsRes = runCatching { github.fetchRecentWorkflowRuns(repo, token) }
+            val (wfRes, runsRes) = coroutineScope {
+                val wfDeferred = async { runCatching { github.fetchRepositoryWorkflows(repo, token) } }
+                val runsDeferred = async { runCatching { github.fetchRecentWorkflowRuns(repo, token) } }
+                wfDeferred.await() to runsDeferred.await()
+            }
             runsRes.getOrNull()?.let { runs ->
                 processRunTransitions(repo, runs)
             }

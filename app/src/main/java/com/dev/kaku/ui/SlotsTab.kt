@@ -46,15 +46,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dev.kaku.data.flash.FlashEngine
+import com.dev.kaku.data.model.BackupEntry
+import com.dev.kaku.data.model.DeviceInfo
+import com.dev.kaku.data.model.SlotSnapshot
 import com.dev.kaku.data.parser.ReleaseParser
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+data class SlotsTabState(
+    val device: DeviceInfo,
+    val slots: SlotSnapshot,
+    val backups: List<BackupEntry>,
+    val deviceLoading: Boolean,
+    val deviceError: String?,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SlotsTab(
-    state: KakuUiState,
+    state: SlotsTabState,
     vm: KakuViewModel,
 ) {
     val dev = state.device

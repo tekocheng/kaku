@@ -4,12 +4,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -53,10 +53,24 @@ import com.dev.kaku.data.model.ReleaseAsset
 import com.dev.kaku.data.model.ReleaseViewItem
 import com.dev.kaku.data.parser.ReleaseParser
 
+data class ReleasesTabState(
+    val repo: String,
+    val hasPat: Boolean,
+    val hasRoot: Boolean,
+    val detectedRomSource: String,
+    val releases: List<ReleaseViewItem>,
+    val releasesLoading: Boolean,
+    val releasesError: String?,
+    val releaseSearch: String,
+    val releaseSourceFilter: String,
+    val activeDownloadName: String?,
+    val downloadProgress: Float,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReleasesTab(
-    state: KakuUiState,
+    state: ReleasesTabState,
     vm: KakuViewModel,
 ) {
     val clipboard = LocalClipboardManager.current
@@ -111,14 +125,14 @@ fun ReleasesTab(
                     label = { Text(state.releaseSourceFilter) },
                 )
             }
-            if (state.device.detectedRomSource.isNotBlank()) {
-                val hasMatch = state.releases.any { it.sourceLabel == state.device.detectedRomSource }
+            if (state.detectedRomSource.isNotBlank()) {
+                val hasMatch = state.releases.any { it.sourceLabel == state.detectedRomSource }
                 val note = when {
-                    state.releases.isEmpty() -> "Detected ROM: ${state.device.detectedRomSource}"
-                    hasMatch && state.releaseSourceFilter == state.device.detectedRomSource ->
-                        "Filtered to detected ROM: ${state.device.detectedRomSource}"
-                    hasMatch -> "Detected ROM: ${state.device.detectedRomSource}"
-                    else -> "Detected ROM: ${state.device.detectedRomSource} (no matching releases)"
+                    state.releases.isEmpty() -> "Detected ROM: ${state.detectedRomSource}"
+                    hasMatch && state.releaseSourceFilter == state.detectedRomSource ->
+                        "Filtered to detected ROM: ${state.detectedRomSource}"
+                    hasMatch -> "Detected ROM: ${state.detectedRomSource}"
+                    else -> "Detected ROM: ${state.detectedRomSource} (no matching releases)"
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -130,13 +144,13 @@ fun ReleasesTab(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (hasMatch && state.releaseSourceFilter != state.device.detectedRomSource) {
+                    if (hasMatch && state.releaseSourceFilter != state.detectedRomSource) {
                         Text(
                             text = "Match ROM",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { vm.setReleaseSourceFilter(state.device.detectedRomSource) },
+                            modifier = Modifier.clickable { vm.setReleaseSourceFilter(state.detectedRomSource) },
                         )
                     } else if (state.releaseSourceFilter != "All") {
                         Text(
@@ -161,14 +175,16 @@ fun ReleasesTab(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-        AnimatedVisibility(
-            visible = state.releasesLoading,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
-        ) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        // Overlay progress on the divider so the LazyColumn below never relayouts while sliding.
+        Box(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            AnimatedVisibility(
+                visible = state.releasesLoading,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
+            ) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
         }
 
         if (state.releasesLoading) {
@@ -252,7 +268,7 @@ fun ReleasesTab(
     selectedItem?.let { item ->
         ReleaseDetailSheet(
             item = item,
-            hasRoot = state.device.hasRoot,
+            hasRoot = state.hasRoot,
             hasPat = state.hasPat,
             downloading = state.activeDownloadName != null,
             onDownload = { asset, sha, flash ->

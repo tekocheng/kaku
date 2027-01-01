@@ -37,16 +37,31 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dev.kaku.BuildConfig
+import com.dev.kaku.data.model.AppUpdateInfo
 import com.dev.kaku.data.model.NotifyMode
 import com.dev.kaku.data.model.ThemePreference
+import com.dev.kaku.data.model.UpdateChannel
 import com.dev.kaku.data.notify.WorkflowNotifier
 import com.dev.kaku.data.storage.KakuStore
 
 private enum class SettingsModal { NONE, REPO, PAT, WORKFLOW_NOTIF, UPDATE_NOTIF, THEME }
 
+data class SettingsTabState(
+    val repo: String,
+    val hasPat: Boolean,
+    val tokenStatus: String?,
+    val tokenChecking: Boolean,
+    val workflowNotifyMode: NotifyMode,
+    val updateNotifyMode: NotifyMode,
+    val themePreference: ThemePreference,
+    val dynamicColor: Boolean,
+    val updateInfo: AppUpdateInfo?,
+    val updateChannel: UpdateChannel,
+)
+
 @Composable
 fun SettingsTab(
-    state: KakuUiState,
+    state: SettingsTabState,
     vm: KakuViewModel,
     onOpenUpdates: () -> Unit,
 ) {
