@@ -772,7 +772,11 @@ object FlashEngine {
               mkdir -m 0700 "${'$'}WORK"
             fi
             chmod 0700 "${'$'}WORK" 2>/dev/null || true
-            cleanup() { rm -rf "${'$'}WORK" 2>/dev/null || true; }
+            cleanup() {
+              rm -rf "${'$'}WORK" 2>/dev/null || true
+              rmdir "${'$'}STAGING_ROOT" "/data/adb/bootkit" 2>/dev/null || true
+              rmdir "/data/adb/kaku/tmp" "/data/adb/kaku" 2>/dev/null || true
+            }
             trap cleanup EXIT
             TARGET_ZIP="${'$'}WORK/target.zip"
             cp -Pf "${'$'}ZIP_PATH" "${'$'}TARGET_ZIP" 2>/dev/null || { echo "! Failed to stage ZIP."; exit 2; }
@@ -918,7 +922,11 @@ object FlashEngine {
               mkdir -m 0700 "${'$'}WORK"
             fi
             chmod 0700 "${'$'}WORK" 2>/dev/null || :
-            cleanup() { rm -rf "${'$'}WORK" 2>/dev/null || :; }
+            cleanup() {
+              rm -rf "${'$'}WORK" 2>/dev/null || :
+              rmdir "${'$'}STAGING_ROOT" "/data/adb/bootkit" 2>/dev/null || :
+              rmdir "/data/adb/kaku/tmp" "/data/adb/kaku" 2>/dev/null || :
+            }
             trap cleanup EXIT
             STAGED="${'$'}WORK/image.img"
             cp -Pf "${'$'}SRC_IMG" "${'$'}STAGED" 2>/dev/null || { echo "! Failed to stage image."; exit 2; }

@@ -155,6 +155,8 @@ class BootkitCoreTest {
         val sha = "b".repeat(64)
         val ak3 = FlashEngine.buildAnyKernelFlashScript("/sdcard/a'b.zip", sha)
         assertTrue(ak3.contains(FlashEngine.STAGING_ROOT))
+        assertTrue(ak3.contains("rmdir \"\$STAGING_ROOT\" \"/data/adb/bootkit\""))
+        assertTrue(ak3.contains("rmdir \"/data/adb/kaku/tmp\" \"/data/adb/kaku\""))
         assertTrue(ak3.contains(RootShell.shellQuote("/sdcard/a'b.zip")))
         assertTrue(ak3.contains("EXPECTED_SHA=${RootShell.shellQuote(sha)}"))
 
@@ -162,6 +164,8 @@ class BootkitCoreTest {
         assertTrue(partScript.contains("Verifying flashed bytes via SHA-256 read-back..."))
         assertTrue(partScript.contains("Zero-filling trailing partition bytes..."))
         assertTrue(partScript.contains(FlashEngine.STAGING_ROOT))
+        assertTrue(partScript.contains("rmdir \"\$STAGING_ROOT\" \"/data/adb/bootkit\""))
+        assertTrue(partScript.contains("rmdir \"/data/adb/kaku/tmp\" \"/data/adb/kaku\""))
     }
 
     @Test
