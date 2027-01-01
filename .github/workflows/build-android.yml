@@ -6,159 +6,27 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
-    name: Test, Lint & Build APK
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: "9.7.1"
-
-      - name: Decode release keystore
-        env:
-          KAKU_KEYSTORE_BASE64: ${{ secrets.KAKU_KEYSTORE_BASE64 }}
-          KAKU_KEYSTORE_PASSWORD: ${{ secrets.KAKU_KEYSTORE_PASSWORD }}
-          KAKU_KEY_ALIAS: ${{ secrets.KAKU_KEY_ALIAS }}
-          KAKU_KEY_PASSWORD: ${{ secrets.KAKU_KEY_PASSWORD }}
-        run: |
-          if [ -z "$KAKU_KEYSTORE_BASE64" ] || [ -z "$KAKU_KEYSTORE_PASSWORD" ] || [ -z "$KAKU_KEY_ALIAS" ] || [ -z "$KAKU_KEY_PASSWORD" ]; then
-            echo "::error::Missing one or more KAKU_* signing secrets."
-            exit 1
-          fi
-          printf '%s' "$KAKU_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$RUNNER_TEMP/kaku-release.jks"
-          chmod 600 "$RUNNER_TEMP/kaku-release.jks"
-
-      - name: Compute versionName and monotonic versionCode
-        id: ver
-        run: |
-          set -euo pipefail
-          base_ver="$(grep -oE 'baseVersion = "[^"]+"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2)"
-          vcode="$(git rev-list --count HEAD)"
-          if [[ "${GITHUB_REF_TYPE:-branch}" == "tag" ]]; then
-            if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              vname="${GITHUB_REF_NAME#v}"
-              release_tag="$GITHUB_REF_NAME"
-              is_pre="false"
-              publish="true"
-            elif [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
-              vname="${GITHUB_REF_NAME#v}"
-              release_tag="$GITHUB_REF_NAME"
-              is_pre="true"
-              publish="true"
-            else
-              echo "::error::Unsupported tag format: $GITHUB_REF_NAME"
-              exit 1
-            fi
-          else
-            # Match only stable vX.Y.Z tags so CI pre-release tags never reset ci_count.
-            latest_tag="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --merged HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1 || true)"
-            if [[ -n "$latest_tag" ]]; then
-              ci_count="$(git rev-list --count "${latest_tag}..HEAD")"
-            else
-              ci_count="$vcode"
-            fi
-            if [[ "$ci_count" == "0" ]]; then
-              vname="${base_ver}"
-              release_tag="v${base_ver}"
-              is_pre="false"
-              publish="false"
-            else
-              vname="${base_ver}-ci.${ci_count}.${GITHUB_SHA::7}"
-              release_tag="v${vname}"
-              is_pre="true"
-              publish="true"
-            fi
-          fi
-          echo "base_ver=${base_ver} latest_tag=${latest_tag:-tag} ci_count=${ci_count:-0} versionCode=${vcode} versionName=${vname} releaseTag=${release_tag} prerelease=${is_pre} publish=${publish}"
-          {
-            echo "version_name=${vname}"
-            echo "version_code=${vcode}"
-            echo "release_tag=${release_tag}"
-            echo "is_prerelease=${is_pre}"
-            echo "publish=${publish}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Test, lint, and build signed release APK
-        env:
-          KAKU_KEYSTORE_FILE: ${{ runner.temp }}/kaku-release.jks
-          KAKU_KEYSTORE_PASSWORD: ${{ secrets.KAKU_KEYSTORE_PASSWORD }}
-          KAKU_KEY_ALIAS: ${{ secrets.KAKU_KEY_ALIAS }}
-          KAKU_KEY_PASSWORD: ${{ secrets.KAKU_KEY_PASSWORD }}
-          VER_NAME: ${{ steps.ver.outputs.version_name }}
-          VER_CODE: ${{ steps.ver.outputs.version_code }}
-        run: |
-          gradle --no-daemon --console=plain \
-            "-PversionName=${VER_NAME}" \
-            "-PversionCode=${VER_CODE}" \
-            testDebugUnitTest lintDebug assembleRelease
-
-      - name: Remove decoded keystore
-        if: always()
-        run: rm -f "$RUNNER_TEMP/kaku-release.jks"
-
-      - name: Package release APK and SHA256SUMS.txt
-        env:
-          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          raw_apk="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
-          test -s "$raw_apk"
-          apk_name="Kaku-${RELEASE_TAG}.apk"
-          cp "$raw_apk" "dist/${apk_name}"
-          (cd dist && sha256sum "${apk_name}" > SHA256SUMS.txt)
-          cat dist/SHA256SUMS.txt
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: kaku-release-apk
-          path: dist/*
-          if-no-files-found: error
-
-      - name: Publish GitHub Release
-        if: steps.ver.outputs.publish == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.ver.outputs.release_tag }}
-          VERSION_NAME: ${{ steps.ver.outputs.version_name }}
-          VER_CODE: ${{ steps.ver.outputs.version_code }}
-          IS_PRERELEASE: ${{ steps.ver.outputs.is_prerelease }}
-        run: |
-          set -euo pipefail
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" dist/* --clobber
-          elif [[ "$IS_PRERELEASE" == "true" ]]; then
-            notes="<!-- version-code:${VER_CODE} -->"$'\n\n'"Signed CI pre-release build of Kaku ${VERSION_NAME}."
-            gh release create "$RELEASE_TAG" dist/* --title "Kaku CI ${VERSION_NAME}" --notes "$notes" --target "$GITHUB_SHA" --prerelease
-          else
-            notes="<!-- version-code:${VER_CODE} -->"$'\n\n'"Signed release build of Kaku ${RELEASE_TAG}."
-            gh release create "$RELEASE_TAG" dist/* --title "Kaku ${RELEASE_TAG}" --notes "$notes" --target "$GITHUB_SHA" --latest
-          fi
-          ci_tag_re='^v[0-9]+\.[0-9]+\.[0-9]+-(ci|canary)([.-]|$)'
-          if [[ "$IS_PRERELEASE" == "true" && "$RELEASE_TAG" =~ $ci_tag_re ]]; then
-            # Prune older CI/canary prereleases only after the new release and assets succeed.
-            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq '.[] | select(.prerelease == true) | .tag_name' | while IFS= read -r old_tag; do
-              if [[ -n "$old_tag" && "$old_tag" != "$RELEASE_TAG" && "$old_tag" =~ $ci_tag_re ]]; then
-                gh release delete "$old_tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
-              fi
-            done
-          fi
+  release:
+    uses: tekocheng/android-ci/.github/workflows/android-release.yml@v1
+    with:
+      app_name: Kaku
+      artifact_prefix: kaku
+      apk_name_pattern: "Kaku-v{version}.apk"
+      gradle_version: "9.7.1"
+      signing_env_prefix: "KAKU_"
+      version_pass_mode: gradle_prop
+      checksum_mode: sums
+      run_lint: true
+      include_version_code_marker: true
+    secrets:
+      KEYSTORE_BASE64: ${{ secrets.KAKU_KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KAKU_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KAKU_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KAKU_KEY_PASSWORD }}
