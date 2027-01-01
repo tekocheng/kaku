@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="36"
+    android:viewportHeight="36">
+    <!-- Tight-cropped kernel chip glyph reused by header, splash, and notification icon. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12.5,2.5H14.5A1,1 0 0 1 15.5,3.5V6H11.5V3.5A1,1 0 0 1 12.5,2.5ZM21.5,2.5H23.5A1,1 0 0 1 24.5,3.5V6H20.5V3.5A1,1 0 0 1 21.5,2.5ZM11.5,30H15.5V32.5A1,1 0 0 1 14.5,33.5H12.5A1,1 0 0 1 11.5,32.5ZM20.5,30H24.5V32.5A1,1 0 0 1 23.5,33.5H21.5A1,1 0 0 1 20.5,32.5ZM3.5,11.5H6V15.5H3.5A1,1 0 0 1 2.5,14.5V12.5A1,1 0 0 1 3.5,11.5ZM3.5,20.5H6V24.5H3.5A1,1 0 0 1 2.5,23.5V21.5A1,1 0 0 1 3.5,20.5ZM30,11.5H32.5A1,1 0 0 1 33.5,12.5V14.5A1,1 0 0 1 32.5,15.5H30ZM30,20.5H32.5A1,1 0 0 1 33.5,21.5V23.5A1,1 0 0 1 32.5,24.5H30ZM10,6H26A4,4 0 0 1 30,10V26A4,4 0 0 1 26,30H10A4,4 0 0 1 6,26V10A4,4 0 0 1 10,6ZM13.5,11.5H22.5A2,2 0 0 1 24.5,13.5V22.5A2,2 0 0 1 22.5,24.5H13.5A2,2 0 0 1 11.5,22.5V13.5A2,2 0 0 1 13.5,11.5ZM16.4,15H19.6A1.4,1.4 0 0 1 21,16.4V19.6A1.4,1.4 0 0 1 19.6,21H16.4A1.4,1.4 0 0 1 15,19.6V16.4A1.4,1.4 0 0 1 16.4,15Z" />
+</vector>

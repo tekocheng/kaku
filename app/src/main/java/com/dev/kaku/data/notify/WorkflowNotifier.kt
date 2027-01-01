@@ -105,7 +105,7 @@ object WorkflowNotifier {
             )
 
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_stat_kaku)
+                .setSmallIcon(R.drawable.ic_kaku_mark)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))

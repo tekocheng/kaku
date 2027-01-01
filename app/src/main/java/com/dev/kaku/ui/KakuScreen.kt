@@ -2,7 +2,6 @@ package com.dev.kaku.ui
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,11 +54,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -513,37 +507,15 @@ private fun RebootSheet(
 
 @Composable
 private fun KakuMonogram() {
-    val arcColor = MaterialTheme.colorScheme.primary
-    val kanjiColor = MaterialTheme.colorScheme.onBackground
-    val sealColor = Color(0xFFD14B3A)
     Box(
-        modifier = Modifier.size(32.dp),
+        modifier = Modifier.size(26.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val stroke = w * 0.08f
-            val r = (w - stroke * 2f) / 2f
-            drawArc(
-                color = arcColor,
-                startAngle = 25f,
-                sweepAngle = 291f,
-                useCenter = false,
-                topLeft = Offset(stroke, stroke),
-                size = Size(w - stroke * 2f, w - stroke * 2f),
-                style = Stroke(width = stroke, cap = StrokeCap.Round),
-            )
-            drawCircle(
-                color = sealColor,
-                radius = w * 0.075f,
-                center = Offset(w / 2f + r * 0.754f, w / 2f - r * 0.421f),
-            )
-        }
         Icon(
-            painter = painterResource(R.drawable.ic_kaku_kanji),
+            painter = painterResource(R.drawable.ic_kaku_mark),
             contentDescription = null,
-            tint = kanjiColor,
-            modifier = Modifier.size(26.dp),
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(22.dp),
         )
     }
 }
