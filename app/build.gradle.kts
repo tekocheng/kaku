@@ -8,7 +8,7 @@ android {
     namespace = "com.dev.bootkit"
     compileSdk = 37
 
-    val baseVersion = "1.0.1"
+    val baseVersion = "1.0.2"
     val overrideVersionName = (project.findProperty("versionName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
     val overrideVersionCode = (project.findProperty("versionCode") as? String)?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 
