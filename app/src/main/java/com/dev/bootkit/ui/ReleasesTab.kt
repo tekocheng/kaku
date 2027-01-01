@@ -3,38 +3,43 @@ package com.dev.bootkit.ui
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +47,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import com.dev.bootkit.data.model.ReleaseAsset
 import com.dev.bootkit.data.model.ReleaseViewItem
 import com.dev.bootkit.data.parser.ReleaseParser
+import com.dev.bootkit.ui.theme.LocalBootkitSemanticColors
+import kotlin.math.roundToInt
 
 data class ReleasesTabState(
     val repo: String,
@@ -66,13 +78,14 @@ data class ReleasesTabState(
     val downloadProgress: Float,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReleasesTab(
     state: ReleasesTabState,
     vm: BootkitViewModel,
 ) {
     val clipboard = LocalClipboardManager.current
+    val bottomClearance = LocalBottomBarPadding.current
     var showFilterSheet by remember { mutableStateOf(false) }
     var selectedReleaseId by remember { mutableStateOf<Long?>(null) }
 
@@ -102,28 +115,131 @@ fun ReleasesTab(
         Column(
             modifier = Modifier
                 .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // Height-matched search input and ROM filter trigger (44dp minimum tap targets).
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(
-                    value = state.releaseSearch,
-                    onValueChange = vm::setReleaseSearch,
-                    placeholder = { Text("Search tag, kernel, or asset") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                FilterChip(
-                    selected = state.releaseSourceFilter != "All",
-                    onClick = { showFilterSheet = true },
-                    leadingIcon = { Icon(Icons.Rounded.FilterList, contentDescription = null) },
-                    label = { Text(state.releaseSourceFilter) },
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 12.dp, end = if (state.releaseSearch.isNotEmpty()) 0.dp else 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (state.releaseSearch.isEmpty()) {
+                                Text(
+                                    text = "Search tag, kernel, or asset",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            BasicTextField(
+                                value = state.releaseSearch,
+                                onValueChange = vm::setReleaseSearch,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (state.releaseSearch.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(role = Role.Button) { vm.setReleaseSearch("") }
+                                    .semantics { contentDescription = "Clear search" },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val filterActive = state.releaseSourceFilter != "All"
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (filterActive) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (filterActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                        },
+                    ),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Button) { showFilterSheet = true },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FilterList,
+                            contentDescription = null,
+                            tint = if (filterActive) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = state.releaseSourceFilter,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = if (filterActive) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
+
             if (state.detectedRomSource.isNotBlank()) {
                 val hasMatch = state.releases.any { it.sourceLabel == state.detectedRomSource }
                 val note = when {
@@ -133,131 +249,199 @@ fun ReleasesTab(
                     hasMatch -> "Detected ROM: ${state.detectedRomSource}"
                     else -> "Detected ROM: ${state.detectedRomSource} (no matching releases)"
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (hasMatch && state.releaseSourceFilter != state.detectedRomSource) {
-                        Text(
-                            text = "Match ROM",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { vm.setReleaseSourceFilter(state.detectedRomSource) },
-                        )
-                    } else if (state.releaseSourceFilter != "All") {
-                        Text(
-                            text = "Show all",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { vm.setReleaseSourceFilter("All") },
-                        )
-                    }
+                val actionLabel = when {
+                    hasMatch && state.releaseSourceFilter != state.detectedRomSource -> "Match ROM"
+                    state.releaseSourceFilter != "All" -> "Show all"
+                    else -> null
                 }
-            }
-            state.activeDownloadName?.let { dlName ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Downloading $dlName", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (state.downloadProgress > 0f) {
-                        LinearProgressIndicator(progress = { state.downloadProgress }, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                }
-            }
-        }
-
-        // Overlay progress on the divider so the LazyColumn below never relayouts while sliding.
-        Box(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            androidx.compose.animation.AnimatedVisibility(
-                visible = state.releasesLoading,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(120)),
-            ) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-        }
-
-        if (state.releasesLoading) {
-            Text(
-                "Loading releases from ${state.repo}...",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-            )
-        } else if (!state.releasesError.isNullOrBlank()) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Could not load releases", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                Text(state.releasesError, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = vm::refreshReleases) { Text("Retry") }
-            }
-        } else if (filtered.isEmpty()) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    if (state.releases.isEmpty()) "No published releases found" else "No matching releases",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    if (state.releases.isEmpty()) {
-                        "Check the target repository in Settings or publish a release."
-                    } else {
-                        "Clear the search query or switch the ROM filter back to All."
+                KitNoticeBanner(
+                    message = note,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    actionLabel = actionLabel,
+                    onAction = when {
+                        hasMatch && state.releaseSourceFilter != state.detectedRomSource -> {
+                            { vm.setReleaseSourceFilter(state.detectedRomSource) }
+                        }
+                        state.releaseSourceFilter != "All" -> {
+                            { vm.setReleaseSourceFilter("All") }
+                        }
+                        else -> null
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(filtered, key = { it.release.id }) { item ->
-                    ReleaseRow(
-                        item = item,
-                        onOpen = { selectedReleaseId = item.release.id },
-                    )
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 20.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
+
+            state.activeDownloadName?.let { dlName ->
+                KitPanel {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Downloading $dlName",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            if (state.downloadProgress > 0f) {
+                                Text(
+                                    text = "${(state.downloadProgress * 100f).roundToInt()}%",
+                                    style = tabularStyle(MaterialTheme.typography.labelSmall),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (state.downloadProgress > 0f) {
+                            LinearProgressIndicator(progress = { state.downloadProgress }, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
                 }
-                item { Spacer(Modifier.padding(bottom = 12.dp)) }
+            }
+        }
+
+        // Overlay progress on divider so the list below never relayouts while sliding.
+        Box(modifier = Modifier.fillMaxWidth()) {
+            KitDivider(insetStart = 0.dp, insetEnd = 0.dp)
+            KitOverlayProgress(visible = state.releasesLoading)
+        }
+
+        when {
+            state.releasesLoading && state.releases.isEmpty() -> {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    KitPanel {
+                        Text(
+                            "Loading releases from ${state.repo}...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+            }
+            !state.releasesError.isNullOrBlank() -> {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    KitPanel {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                "Could not load releases",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Text(
+                                state.releasesError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            KitTonalButton(text = "Retry", onClick = vm::refreshReleases)
+                        }
+                    }
+                }
+            }
+            filtered.isEmpty() -> {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    KitPanel {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                if (state.releases.isEmpty()) "No published releases found" else "No matching releases",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                if (state.releases.isEmpty()) {
+                                    "Check the target repository in Settings or publish a release first."
+                                } else {
+                                    "Clear the search query or switch the ROM filter back to All."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (state.releases.isNotEmpty() && (state.releaseSearch.isNotBlank() || state.releaseSourceFilter != "All")) {
+                                KitTonalButton(
+                                    text = "Clear filters",
+                                    onClick = {
+                                        vm.setReleaseSearch("")
+                                        vm.setReleaseSourceFilter("All")
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 12.dp,
+                        bottom = bottomClearance,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(filtered, key = { it.release.id }) { item ->
+                        ReleaseCard(
+                            item = item,
+                            onOpen = { selectedReleaseId = item.release.id },
+                        )
+                    }
+                }
             }
         }
     }
 
     if (showFilterSheet) {
-        ModalBottomSheet(onDismissRequest = { showFilterSheet = false }) {
+        ModalBottomSheet(
+            onDismissRequest = { showFilterSheet = false },
+            containerColor = MaterialTheme.colorScheme.background,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("Filter by ROM", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    availableSources.forEach { src ->
-                        FilterChip(
-                            selected = state.releaseSourceFilter == src,
-                            onClick = {
-                                vm.setReleaseSourceFilter(src)
-                                showFilterSheet = false
-                            },
-                            label = { Text(src) },
-                        )
+                Text(
+                    "Filter by ROM source",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                KitPanel {
+                    FlowRow(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        availableSources.forEach { src ->
+                            FilterChip(
+                                selected = state.releaseSourceFilter == src,
+                                onClick = {
+                                    vm.setReleaseSourceFilter(src)
+                                    showFilterSheet = false
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                label = { Text(src) },
+                            )
+                        }
                     }
                 }
             }
@@ -291,55 +475,101 @@ fun ReleasesTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReleaseRow(
+private fun ReleaseCard(
     item: ReleaseViewItem,
     onOpen: () -> Unit,
 ) {
+    val sem = LocalBootkitSemanticColors.current
     val assetCount = item.release.assets.count {
         it.name.endsWith(".zip", ignoreCase = true) || it.name.endsWith(".img", ignoreCase = true)
     }
-    Column(
+    KitPanel(
         modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onOpen),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = item.release.name?.ifBlank { item.release.tagName } ?: item.release.tagName,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-            )
-            Text(
-                text = item.publishedDate,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Text(
-            text = (item.badges + listOfNotNull(assetCount.takeIf { it > 0 }?.let { "$it file${if (it == 1) "" else "s"}" })).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (item.uname.isNotBlank()) {
-            Text(
-                text = item.uname,
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    text = item.release.name?.ifBlank { item.release.tagName } ?: item.release.tagName,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 10.dp),
+                )
+                Text(
+                    text = item.publishedDate,
+                    style = tabularStyle(MaterialTheme.typography.labelSmall),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (item.sourceLabel.isNotBlank() && item.sourceLabel != "All") {
+                    KitTag(
+                        label = item.sourceLabel,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+                if (item.managerLabel.isNotBlank()) {
+                    KitTag(
+                        label = item.managerLabel,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (item.kmiStatus.isNotBlank()) {
+                    val kmiOk = item.kmiStatus.contains("pass", ignoreCase = true) ||
+                        item.kmiStatus.contains("match", ignoreCase = true) ||
+                        item.kmiStatus.contains("ok", ignoreCase = true)
+                    val kmiWarn = item.kmiStatus.contains("warn", ignoreCase = true) ||
+                        item.kmiStatus.contains("drift", ignoreCase = true)
+                    KitTag(
+                        label = "KMI ${item.kmiStatus}",
+                        containerColor = when {
+                            kmiOk -> sem.okContainer
+                            kmiWarn -> sem.warningContainer
+                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        contentColor = when {
+                            kmiOk -> sem.onOkContainer
+                            kmiWarn -> sem.onWarningContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                if (assetCount > 0) {
+                    KitTag(
+                        label = "$assetCount file${if (assetCount == 1) "" else "s"}",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (item.uname.isNotBlank()) {
+                Text(
+                    text = item.uname,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -362,65 +592,95 @@ private fun ReleaseDetailSheet(
         it.name.endsWith(".zip", ignoreCase = true) || it.name.endsWith(".img", ignoreCase = true)
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text(
                     item.release.name?.ifBlank { item.release.tagName } ?: item.release.tagName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "${item.release.tagName} · ${item.publishedDate} · ${item.badges.joinToString(" · ")}",
-                    style = MaterialTheme.typography.bodySmall,
+                    "${item.release.tagName} · ${item.publishedDate}",
+                    style = tabularStyle(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (item.uname.isNotBlank()) {
                     Text(
                         item.uname,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
             if (flashableAssets.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                flashableAssets.forEachIndexed { idx, asset ->
-                    if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    val sha = item.shaMap[asset.name].orEmpty()
-                    val isZip = asset.name.endsWith(".zip", ignoreCase = true)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "${asset.name} (${ReleaseParser.formatSizeCompact(asset.size)})",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (isZip) {
-                                Button(
-                                    onClick = { onDownload(asset, sha, true) },
-                                    enabled = hasRoot && !downloading,
-                                ) {
-                                    Text("Flash")
-                                }
+                KitPanel {
+                    flashableAssets.forEachIndexed { idx, asset ->
+                        if (idx > 0) KitDivider()
+                        val sha = item.shaMap[asset.name].orEmpty()
+                        val isZip = asset.name.endsWith(".zip", ignoreCase = true)
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    asset.name,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    ReleaseParser.formatSizeCompact(asset.size) +
+                                        if (sha.length == 64) " · SHA-256 verified available" else "",
+                                    style = tabularStyle(MaterialTheme.typography.labelSmall),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
-                            OutlinedButton(
-                                onClick = { onDownload(asset, sha, false) },
-                                enabled = !downloading,
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text("Download")
-                            }
-                            if (sha.length == 64) {
-                                TextButton(onClick = { onCopySha(sha) }) { Text("Copy SHA-256") }
-                            }
-                            if (hasPat) {
-                                TextButton(onClick = { onDeleteAsset(asset) }) {
-                                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                                if (isZip) {
+                                    KitPrimaryButton(
+                                        text = "Flash",
+                                        icon = Icons.Rounded.SystemUpdateAlt,
+                                        onClick = { onDownload(asset, sha, true) },
+                                        enabled = hasRoot && !downloading,
+                                    )
+                                }
+                                KitTonalButton(
+                                    text = "Download",
+                                    icon = Icons.Rounded.Download,
+                                    onClick = { onDownload(asset, sha, false) },
+                                    enabled = !downloading,
+                                )
+                                if (sha.length == 64) {
+                                    KitQuietButton(
+                                        text = "SHA-256",
+                                        icon = Icons.Rounded.ContentCopy,
+                                        onClick = { onCopySha(sha) },
+                                    )
+                                }
+                                if (hasPat) {
+                                    KitQuietButton(
+                                        text = "Delete",
+                                        icon = Icons.Rounded.DeleteOutline,
+                                        color = MaterialTheme.colorScheme.error,
+                                        onClick = { onDeleteAsset(asset) },
+                                    )
                                 }
                             }
                         }
@@ -429,28 +689,37 @@ private fun ReleaseDetailSheet(
             }
 
             if (item.cleanNotes.isNotBlank() || hasPat) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (item.cleanNotes.isNotBlank()) {
-                        TextButton(onClick = { notesExpanded = !notesExpanded }) {
-                            Text(if (notesExpanded) "Hide notes" else "Release notes")
-                        }
+                        KitQuietButton(
+                            text = if (notesExpanded) "Hide notes" else "Release notes",
+                            onClick = { notesExpanded = !notesExpanded },
+                        )
+                    } else {
+                        Spacer(Modifier.height(1.dp))
                     }
                     if (hasPat) {
-                        TextButton(onClick = onDeleteRelease) {
-                            Text("Delete release", color = MaterialTheme.colorScheme.error)
-                        }
+                        KitQuietButton(
+                            text = "Delete release",
+                            icon = Icons.Rounded.DeleteOutline,
+                            color = MaterialTheme.colorScheme.error,
+                            onClick = onDeleteRelease,
+                        )
                     }
                 }
                 if (notesExpanded && item.cleanNotes.isNotBlank()) {
-                    Text(
-                        item.cleanNotes.take(2400),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    KitPanel {
+                        Text(
+                            item.cleanNotes.take(2400),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp),
+                        )
+                    }
                 }
             }
         }

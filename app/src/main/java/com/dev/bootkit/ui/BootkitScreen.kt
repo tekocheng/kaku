@@ -5,82 +5,93 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.PlayCircle
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeveloperMode
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -91,44 +102,64 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.sp
 import com.dev.bootkit.BuildConfig
 import com.dev.bootkit.R
 import com.dev.bootkit.data.model.BootImageInspection
 import com.dev.bootkit.data.model.RebootTarget
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.parser.ReleaseParser
+import com.dev.bootkit.ui.theme.LocalBootkitSemanticColors
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private data class NavTabSpec(
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    val icon: ImageVector,
 )
 
 private val NAV_TABS = listOf(
-    NavTabSpec("Flash", Icons.Filled.Memory, Icons.Outlined.Memory),
-    NavTabSpec("Releases", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
-    NavTabSpec("Actions", Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle),
-    NavTabSpec("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
+    NavTabSpec("Flash", Icons.Rounded.Memory),
+    NavTabSpec("Releases", Icons.Rounded.Inventory2),
+    NavTabSpec("Actions", Icons.Rounded.PlayCircle),
+    NavTabSpec("Settings", Icons.Rounded.Tune),
 )
 
 private val PagerSpringSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMedium,
 )
+
+internal val LocalBottomBarPadding = staticCompositionLocalOf { 0.dp }
+
+internal fun tabularStyle(base: TextStyle): TextStyle =
+    base.copy(fontFeatureSettings = "tnum")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -141,12 +172,27 @@ fun BootkitRoot(
     var showRebootSheet by remember { mutableStateOf(false) }
     var pagesWarm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val jumpAlpha = remember { Animatable(1f) }
     val pagerState = rememberPagerState(
         initialPage = state.selectedTab.coerceIn(0, NAV_TABS.lastIndex),
         pageCount = { NAV_TABS.size },
     )
     var lastSyncedPage by remember { mutableIntStateOf(pagerState.settledPage) }
     val latestSelectedTab by rememberUpdatedState(state.selectedTab)
+
+    val navigateToPage: (Int) -> Unit = { idx ->
+        val target = idx.coerceIn(0, NAV_TABS.lastIndex)
+        scope.launch {
+            if (abs(pagerState.currentPage - target) == 1) {
+                pagerState.animateScrollToPage(target, animationSpec = PagerSpringSpec)
+            } else if (pagerState.currentPage != target || pagerState.isScrollInProgress) {
+                // Fade briefly across non-adjacent jumps instead of whipping through unrelated tabs.
+                jumpAlpha.snapTo(0.78f)
+                pagerState.scrollToPage(target)
+                jumpAlpha.animateTo(1f, tween(durationMillis = 150, easing = FastOutSlowInEasing))
+            }
+        }
+    }
 
     // Warm sibling pages after first frame so swipes never stall during initial launch.
     LaunchedEffect(Unit) { pagesWarm = true }
@@ -160,19 +206,18 @@ fun BootkitRoot(
             }
     }
 
-    // Only react to external tab changes (notification intents), never settledPage echoes.
+    // Only react to external tab changes (notification intents / in-tab shortcuts), never settledPage echoes.
     LaunchedEffect(state.selectedTab) {
         val target = state.selectedTab.coerceIn(0, NAV_TABS.lastIndex)
         if (target != lastSyncedPage) {
-            pagerState.animateScrollToPage(target, animationSpec = PagerSpringSpec)
+            lastSyncedPage = target
+            navigateToPage(target)
         }
     }
 
     BootkitBackHandler(
         pagerState = pagerState,
-        onBackToFlash = {
-            scope.launch { pagerState.animateScrollToPage(0, animationSpec = PagerSpringSpec) }
-        },
+        onBackToFlash = { navigateToPage(0) },
     )
 
     LaunchedEffect(state.noticeMessage) {
@@ -189,11 +234,13 @@ fun BootkitRoot(
     } == true
     val hasAppUpdate = state.updateInfo?.isUpdateAvailable == true
     val horizontalInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val imeInsets = WindowInsets.ime
     val density = LocalDensity.current
     val imeOpen by remember(imeInsets, density) {
         derivedStateOf { imeInsets.getBottom(density) > 0 }
     }
+    val floatingBarClearance = if (imeOpen) 12.dp else 76.dp + navBarBottom
 
     val slotsState = SlotsTabState(
         device = state.device,
@@ -240,78 +287,104 @@ fun BootkitRoot(
         updateChannel = state.updateChannel,
     )
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = !imeOpen,
-                enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeIn(tween(150)),
-                exit = shrinkVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(120)),
-            ) {
-                BootkitBottomBar(
-                    pagerState = pagerState,
-                    hasActiveRun = hasActiveRun,
-                    latestRunFailed = latestRunFailed,
-                    onSelectTab = { idx ->
-                        if (pagerState.targetPage != idx || pagerState.isScrollInProgress) {
-                            scope.launch { pagerState.animateScrollToPage(idx, animationSpec = PagerSpringSpec) }
-                        }
-                    },
-                )
-            }
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .statusBarsPadding()
-                .windowInsetsPadding(horizontalInsets),
+    CompositionLocalProvider(LocalBottomBarPadding provides floatingBarClearance) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
         ) {
-            BootkitTopBar(
-                pagerState = pagerState,
-                deviceCodename = state.device.codename,
-                deviceHasRoot = state.device.hasRoot,
-                deviceRootLabel = state.device.rootLabel,
-                repo = state.repo,
-                hasAppUpdate = hasAppUpdate,
-                onOpenUpdates = { showUpdatesSheet = true },
-                onOpenReboot = { showRebootSheet = true },
-                onRefresh = { tab ->
-                    when (tab) {
-                        0 -> vm.refreshDevice()
-                        1 -> vm.refreshReleases()
-                        2 -> vm.refreshActions()
-                    }
-                },
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            HorizontalPager(
-                state = pagerState,
-                beyondViewportPageCount = if (pagesWarm) 3 else 0,
-                flingBehavior = PagerDefaults.flingBehavior(
-                    state = pagerState,
-                    snapPositionalThreshold = 0.25f,
-                    snapAnimationSpec = PagerSpringSpec,
-                ),
+            Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) { page ->
-                when (page) {
-                    0 -> SlotsTab(state = slotsState, vm = vm)
-                    1 -> ReleasesTab(state = releasesState, vm = vm)
-                    2 -> ActionsTab(state = actionsState, vm = vm)
-                    3 -> SettingsTab(
-                        state = settingsState,
-                        vm = vm,
+                    .fillMaxSize()
+                    .windowInsetsPadding(horizontalInsets),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding(),
+                ) {
+                    BootkitTopBar(
+                        pagerState = pagerState,
+                        deviceCodename = state.device.codename,
+                        deviceHasRoot = state.device.hasRoot,
+                        deviceRootLabel = state.device.rootLabel,
+                        repo = state.repo,
+                        hasAppUpdate = hasAppUpdate,
                         onOpenUpdates = { showUpdatesSheet = true },
+                        onOpenReboot = { showRebootSheet = true },
+                        onRefresh = { tab ->
+                            when (tab) {
+                                0 -> vm.refreshDevice()
+                                1 -> vm.refreshReleases()
+                                2 -> vm.refreshActions()
+                            }
+                        },
+                    )
+
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                    )
+
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = if (pagesWarm) 3 else 0,
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = pagerState,
+                            snapPositionalThreshold = 0.25f,
+                            snapAnimationSpec = PagerSpringSpec,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = jumpAlpha.value },
+                    ) { page ->
+                        when (page) {
+                            0 -> SlotsTab(state = slotsState, vm = vm)
+                            1 -> ReleasesTab(state = releasesState, vm = vm)
+                            2 -> ActionsTab(state = actionsState, vm = vm)
+                            3 -> SettingsTab(
+                                state = settingsState,
+                                vm = vm,
+                                onOpenUpdates = { showUpdatesSheet = true },
+                            )
+                        }
+                    }
+                }
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = floatingBarClearance),
+                )
+
+                AnimatedVisibility(
+                    visible = !imeOpen,
+                    enter = slideInVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) { it } + fadeIn(tween(150)),
+                    exit = slideOutVertically(
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                    ) { it } + fadeOut(tween(120)),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
+                    BootkitBottomBar(
+                        pagerState = pagerState,
+                        hasActiveRun = hasActiveRun,
+                        latestRunFailed = latestRunFailed,
+                        onSelectTab = { idx ->
+                            if (pagerState.targetPage != idx || pagerState.isScrollInProgress) {
+                                navigateToPage(idx)
+                            }
+                        },
                     )
                 }
             }
@@ -386,51 +459,132 @@ private fun BootkitBottomBar(
     latestRunFailed: Boolean,
     onSelectTab: (Int) -> Unit,
 ) {
-    val visualTab by remember(pagerState) { derivedStateOf { pagerState.targetPage } }
-    NavigationBar(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        windowInsets = NavigationBarDefaults.windowInsets.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+    val density = LocalDensity.current
+    val cs = MaterialTheme.colorScheme
+    val isDark = cs.background.luminance() < 0.5f
+
+    val dockSurface = cs.surfaceContainer.copy(alpha = 0.97f)
+    val rimTop = if (isDark) cs.outlineVariant.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.92f)
+    val rimBottom = if (isDark) cs.outline.copy(alpha = 0.24f) else cs.outlineVariant.copy(alpha = 0.6f)
+    val activePillBg = cs.primaryContainer.copy(alpha = if (isDark) 0.85f else 0.92f)
+    val activePillBorder = cs.primary.copy(alpha = if (isDark) 0.30f else 0.20f)
+    val selectedTint = cs.onPrimaryContainer
+    val unselectedTint = cs.onSurfaceVariant
+    val pagePos by remember(pagerState) {
+        derivedStateOf {
+            (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, NAV_TABS.lastIndex.toFloat())
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
-        NAV_TABS.forEachIndexed { idx, spec ->
-            val selected = visualTab == idx
-            val dotColor = if (idx == 2) {
-                when {
-                    hasActiveRun -> MaterialTheme.colorScheme.primary
-                    latestRunFailed -> MaterialTheme.colorScheme.error
-                    else -> null
-                }
-            } else null
-            val tabA11y = when {
-                idx == 2 && hasActiveRun -> "${spec.label}, active run"
-                idx == 2 && latestRunFailed -> "${spec.label}, latest run failed"
-                else -> spec.label
-            }
-            NavigationBarItem(
-                selected = selected,
-                onClick = { onSelectTab(idx) },
-                modifier = Modifier.semantics { contentDescription = tabA11y },
-                icon = {
-                    BadgedBox(
-                        badge = {
-                            if (dotColor != null) {
-                                Badge(containerColor = dotColor)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = CircleShape,
+            color = dockSurface,
+            border = BorderStroke(0.75.dp, Brush.verticalGradient(listOf(rimTop, rimBottom))),
+            shadowElevation = 0.dp,
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .padding(3.dp),
+            ) {
+                val slotWidth = maxWidth / NAV_TABS.size
+                val slotWidthPx = with(density) { slotWidth.toPx() }
+                // Track pager position in layout phase for 1:1 swipe sync with zero lag.
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            val pos = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                .coerceIn(0f, NAV_TABS.lastIndex.toFloat())
+                            IntOffset((pos * slotWidthPx).roundToInt(), 0)
+                        }
+                        .width(slotWidth)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(activePillBg)
+                        .border(0.5.dp, activePillBorder, CircleShape),
+                )
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NAV_TABS.forEachIndexed { idx, spec ->
+                        val selection = (1f - abs(pagePos - idx)).coerceIn(0f, 1f)
+                        val selected = selection > 0.5f
+                        val tint = lerp(unselectedTint, selectedTint, selection)
+                        val iconScale = 1f + 0.05f * selection
+                        val dotColor = if (idx == 2) {
+                            when {
+                                hasActiveRun -> cs.primary
+                                latestRunFailed -> cs.error
+                                else -> null
                             }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (selected) spec.selectedIcon else spec.unselectedIcon,
-                            contentDescription = null,
-                        )
+                        } else null
+                        val tabA11y = when {
+                            idx == 2 && hasActiveRun -> "${spec.label}, active run"
+                            idx == 2 && latestRunFailed -> "${spec.label}, latest run failed"
+                            else -> spec.label
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Tab,
+                                    onClick = { onSelectTab(idx) },
+                                )
+                                .semantics { contentDescription = tabA11y },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                            ) {
+                                Box {
+                                    Icon(
+                                        imageVector = spec.icon,
+                                        contentDescription = null,
+                                        tint = tint,
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            },
+                                    )
+                                    if (dotColor != null) {
+                                        KitStatusDot(
+                                            color = dotColor,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = 3.dp, y = (-2).dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = spec.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = tint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
-                },
-                label = {
-                    Text(
-                        text = spec.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-            )
+                }
+            }
         }
     }
 }
@@ -458,31 +612,35 @@ private fun BootkitTopBar(
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
         ) {
             BootkitMonogram()
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Bootkit",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 19.sp),
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 val subtitle = when (visualTab) {
                     0 -> if (deviceCodename != "unknown") {
                         "$deviceCodename · ${if (deviceHasRoot) deviceRootLabel else "No root"}"
-                    } else "Kernel flasher"
+                    } else "Kernel workbench"
                     1, 2 -> repo
                     else -> "v${BuildConfig.VERSION_NAME}"
                 }
                 AnimatedContent(
                     targetState = subtitle,
-                    transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                    transitionSpec = {
+                        fadeIn(tween(150)).togetherWith(fadeOut(tween(120)))
+                            .using(SizeTransform(clip = false))
+                    },
                     label = "headerSubtitle",
                 ) { text ->
                     Text(
                         text = text,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = tabularStyle(MaterialTheme.typography.bodySmall),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -490,41 +648,417 @@ private fun BootkitTopBar(
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onOpenUpdates) {
-                BadgedBox(
-                    badge = {
-                        if (hasAppUpdate) {
-                            Badge(containerColor = MaterialTheme.colorScheme.primary)
-                        }
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SystemUpdate,
-                        contentDescription = if (hasAppUpdate) "App updates, update available" else "App updates",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KitIconButton(
+                icon = Icons.Rounded.SystemUpdate,
+                contentDescription = if (hasAppUpdate) "App updates, update available" else "App updates",
+                badgeColor = if (hasAppUpdate) MaterialTheme.colorScheme.primary else null,
+                onClick = onOpenUpdates,
+            )
             if (deviceHasRoot) {
-                IconButton(onClick = onOpenReboot) {
-                    Icon(
-                        imageVector = Icons.Rounded.PowerSettingsNew,
-                        contentDescription = "Reboot options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                KitIconButton(
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = "Reboot options",
+                    onClick = onOpenReboot,
+                )
             }
             AnimatedVisibility(
                 visible = visualTab != 3,
-                enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.85f),
-                exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f),
+                enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.88f),
+                exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.88f),
             ) {
-                IconButton(onClick = { onRefresh(visualTab) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Refresh current view",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                KitIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh current view",
+                    onClick = { onRefresh(visualTab) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BootkitMonogram() {
+    Box(
+        modifier = Modifier.size(28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_bootkit_mark),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+@Composable
+internal fun KitSectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    trailing: @Composable (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 16.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.invoke()
+    }
+}
+
+@Composable
+internal fun KitPanel(
+    modifier: Modifier = Modifier,
+    loading: Boolean = false,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Box {
+            Column(content = content)
+            KitOverlayProgress(
+                visible = loading,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun KitOverlayProgress(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(140)),
+        exit = fadeOut(tween(180)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        LinearProgressIndicator(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp),
+        )
+    }
+}
+
+@Composable
+internal fun KitDivider(
+    insetStart: Dp = 16.dp,
+    insetEnd: Dp = 16.dp,
+) {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = insetStart, end = insetEnd),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+    )
+}
+
+@Composable
+internal fun KitTag(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    dotColor: Color? = null,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (dotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
+            }
+            Text(
+                text = label,
+                style = tabularStyle(MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp)),
+                fontWeight = FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun KitStatusDot(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(7.dp)
+            .clip(CircleShape)
+            .background(color),
+    )
+}
+
+@Composable
+internal fun <T> KitSegmentedSwitch(
+    items: List<T>,
+    selectedItem: T,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val selectedIdx = items.indexOf(selectedItem).coerceAtLeast(0)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(3.dp),
+        ) {
+            val slotWidth = maxWidth / items.size.coerceAtLeast(1)
+            val offset by animateDpAsState(
+                targetValue = slotWidth * selectedIdx,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                label = "segmentIndicator",
+            )
+            Surface(
+                modifier = Modifier
+                    .offset { IntOffset(offset.roundToPx(), 0) }
+                    .width(slotWidth)
+                    .fillMaxHeight(),
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 1.dp,
+            ) {}
+            Row(modifier = Modifier.fillMaxSize()) {
+                items.forEach { item ->
+                    val selected = item == selectedItem
+                    val textColor by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = tween(160, easing = FastOutSlowInEasing),
+                        label = "segmentTextColor",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onSelect(item) },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = labelOf(item),
+                            style = tabularStyle(MaterialTheme.typography.labelMedium),
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun KitPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
+) {
+    Surface(
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .alpha(if (enabled) 1f else 0.42f)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(17.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun KitTonalButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    accentColor: Color? = null,
+) {
+    val fg = accentColor ?: MaterialTheme.colorScheme.onSurface
+    val borderColor = accentColor?.copy(alpha = 0.5f) ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+    Surface(
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .alpha(if (enabled) 1f else 0.42f)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(0.75.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(17.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                fontWeight = FontWeight.Medium,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun KitQuietButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    color: Color = MaterialTheme.colorScheme.primary,
+) {
+    Box(
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .alpha(if (enabled) 1f else 0.42f)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = color,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun KitIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badgeColor: Color? = null,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        ) {
+            Box(
+                modifier = Modifier.padding(9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(18.dp),
+                )
+                if (badgeColor != null) {
+                    KitStatusDot(
+                        color = badgeColor,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 2.dp, y = (-2).dp),
                     )
                 }
             }
@@ -533,37 +1067,37 @@ private fun BootkitTopBar(
 }
 
 @Composable
-internal fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp),
-    )
-}
-
-@Composable
-internal fun MenuRow(
+internal fun KitMenuRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    leadingTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     trailing: @Composable (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = leadingTint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -571,7 +1105,7 @@ internal fun MenuRow(
             if (subtitle.isNotBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = tabularStyle(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -584,13 +1118,55 @@ internal fun MenuRow(
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.size(18.dp),
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun KitNoticeBanner(
+    message: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Surface(
+        color = containerColor,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = 14.dp,
+                end = if (actionLabel != null) 6.dp else 14.dp,
+                top = 8.dp,
+                bottom = 8.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor,
+                modifier = Modifier.weight(1f),
+            )
+            if (actionLabel != null && onAction != null) {
+                KitQuietButton(
+                    text = actionLabel,
+                    onClick = onAction,
+                    color = contentColor,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun UpdatesSheet(
     state: BootkitUiState,
@@ -598,101 +1174,158 @@ private fun UpdatesSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sem = LocalBootkitSemanticColors.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column {
-                Text("App updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    "App updates",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
                 Text(
                     "Installed: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = tabularStyle(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Release channel", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UpdateChannel.entries.forEach { ch ->
-                        FilterChip(
-                            selected = state.updateChannel == ch,
-                            onClick = { vm.setUpdateChannel(ch) },
-                            label = { Text(ch.label) },
-                        )
-                    }
-                }
-                Text(
-                    state.updateChannel.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            KitSegmentedSwitch(
+                items = UpdateChannel.entries,
+                selectedItem = state.updateChannel,
+                labelOf = { it.label },
+                onSelect = vm::setUpdateChannel,
+            )
+            Text(
+                state.updateChannel.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
 
-            if (state.updateChecking || state.updateDownloading) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
             state.updateError?.let { err ->
-                Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                KitNoticeBanner(
+                    message = err,
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                )
             }
-            state.updateInfo?.let { info ->
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                when {
-                    info.isUpdateAvailable -> {
-                        val kind = if (info.isPrerelease) "CI pre-release" else "Stable"
-                        val hasSha = info.expectedSha256.length == 64
-                        Text(
-                            "v${info.latestVersion} ($kind, ${ReleaseParser.formatSizeCompact(info.apkSizeBytes)})",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (!hasSha) {
+
+            KitPanel(loading = state.updateChecking || state.updateDownloading) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val info = state.updateInfo
+                    when {
+                        info == null -> {
                             Text(
-                                "SHA-256 checksum missing for this release; install disabled.",
+                                "Check GitHub Releases for the latest ${state.updateChannel.label.lowercase()} build.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Button(
-                            onClick = { vm.downloadAndInstallUpdate(info) },
-                            enabled = !state.updateDownloading && hasSha,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(if (state.updateDownloading) "Downloading..." else "Install update")
+                        info.isUpdateAvailable -> {
+                            val kind = if (info.isPrerelease) "CI pre-release" else "Stable"
+                            val hasSha = info.expectedSha256.length == 64
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "v${info.latestVersion}",
+                                    style = tabularStyle(MaterialTheme.typography.titleMedium),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                KitTag(
+                                    label = kind,
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                            Text(
+                                "${info.apkName} · ${ReleaseParser.formatSizeCompact(info.apkSizeBytes)}",
+                                style = tabularStyle(MaterialTheme.typography.bodySmall),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (!hasSha) {
+                                Text(
+                                    "SHA-256 checksum missing for this release; install disabled.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            KitPrimaryButton(
+                                text = if (state.updateDownloading) "Downloading..." else "Install update",
+                                onClick = { vm.downloadAndInstallUpdate(info) },
+                                enabled = !state.updateDownloading && hasSha,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
-                    }
-                    info.isNewerTagWithoutApk -> {
-                        Text(
-                            "Tag v${info.latestVersion} exists without an APK asset yet.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    else -> {
-                        Text(
-                            "Up to date on ${state.updateChannel.label} (v${info.latestVersion}).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        info.isNewerTagWithoutApk -> {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                KitTag(
+                                    label = "Pending asset",
+                                    containerColor = sem.warningContainer,
+                                    contentColor = sem.onWarningContainer,
+                                )
+                                Text(
+                                    "Tag v${info.latestVersion} has no APK uploaded yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        else -> {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                KitTag(
+                                    label = "Up to date",
+                                    containerColor = sem.okContainer,
+                                    contentColor = sem.onOkContainer,
+                                )
+                                Text(
+                                    "${state.updateChannel.label} v${info.latestVersion}",
+                                    style = tabularStyle(MaterialTheme.typography.bodySmall),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedButton(
+                KitTonalButton(
+                    text = if (state.updateChecking) "Checking..." else "Check now",
                     onClick = { vm.checkAppUpdate() },
                     enabled = !state.updateChecking,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(if (state.updateChecking) "Checking..." else "Check now")
-                }
-                TextButton(
+                )
+                KitQuietButton(
+                    text = "Releases page",
                     onClick = {
                         runCatching {
                             context.startActivity(
@@ -700,9 +1333,7 @@ private fun UpdatesSheet(
                             )
                         }
                     },
-                ) {
-                    Text("Releases page")
-                }
+                )
             }
         }
     }
@@ -714,44 +1345,40 @@ private fun RebootSheet(
     onDismiss: () -> Unit,
     onSelect: (RebootTarget) -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text(
                 "Reboot device",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            RebootTarget.entries.forEachIndexed { idx, target ->
-                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                MenuRow(
-                    title = target.label,
-                    subtitle = when (target) {
-                        RebootTarget.SYSTEM -> "Normal reboot"
-                        RebootTarget.RECOVERY -> "Boot into recovery mode"
-                        RebootTarget.BOOTLOADER -> "Fastboot bootloader mode"
-                        RebootTarget.FASTBOOTD -> "Userspace fastbootd"
-                    },
-                    onClick = { onSelect(target) },
-                )
+            KitPanel {
+                RebootTarget.entries.forEachIndexed { idx, target ->
+                    if (idx > 0) KitDivider(insetStart = 50.dp)
+                    val (subtitle, icon) = when (target) {
+                        RebootTarget.SYSTEM -> "Normal system restart" to Icons.Rounded.RestartAlt
+                        RebootTarget.RECOVERY -> "Boot into recovery environment" to Icons.Rounded.Build
+                        RebootTarget.BOOTLOADER -> "Fastboot bootloader mode" to Icons.Rounded.DeveloperMode
+                        RebootTarget.FASTBOOTD -> "Userspace fastbootd mode" to Icons.Rounded.Terminal
+                    }
+                    KitMenuRow(
+                        title = target.label,
+                        subtitle = subtitle,
+                        leadingIcon = icon,
+                        onClick = { onSelect(target) },
+                    )
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun BootkitMonogram() {
-    Box(
-        modifier = Modifier.size(26.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_bootkit_mark),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(22.dp),
-        )
     }
 }
 
@@ -815,12 +1442,19 @@ private fun ConfirmActionDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(title, fontWeight = FontWeight.SemiBold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(body, style = MaterialTheme.typography.bodyMedium)
                 if (pending is PendingConfirm.DeleteRelease) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { deleteTagChecked = !deleteTagChecked },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Checkbox(
                             checked = deleteTagChecked,
                             onCheckedChange = { deleteTagChecked = it },
@@ -839,6 +1473,7 @@ private fun ConfirmActionDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(deleteTagChecked) },
+                shape = RoundedCornerShape(10.dp),
                 colors = if (destructive) {
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -862,32 +1497,41 @@ private fun TaskLogDialog(
     onClose: () -> Unit,
     onReboot: () -> Unit,
 ) {
+    val sem = LocalBootkitSemanticColors.current
     AlertDialog(
         onDismissRequest = { if (!log.running) onClose() },
-        title = { Text(log.title) },
+        title = { Text(log.title, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (log.running) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 } else {
-                    val status = if (log.exitCode == 0) "Finished (exit 0)" else "Failed (exit ${log.exitCode ?: -1})"
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (log.exitCode == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    val ok = log.exitCode == 0
+                    KitTag(
+                        label = if (ok) "Finished (exit 0)" else "Failed (exit ${log.exitCode ?: -1})",
+                        containerColor = if (ok) sem.okContainer else MaterialTheme.colorScheme.errorContainer,
+                        contentColor = if (ok) sem.onOkContainer else MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
-                SelectionContainer {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 360.dp)
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        Text(
-                            text = if (log.lines.isEmpty()) "Waiting for output..." else log.lines.joinToString("\n"),
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SelectionContainer {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 340.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = if (log.lines.isEmpty()) "Waiting for output..." else log.lines.joinToString("\n"),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            )
+                        }
                     }
                 }
             }
@@ -912,7 +1556,14 @@ private fun BootInspectDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(info.fileName.ifBlank { "Image inspection" }) },
+        title = {
+            Text(
+                info.fileName.ifBlank { "Image inspection" },
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         text = {
             SelectionContainer {
                 Column(
@@ -920,10 +1571,14 @@ private fun BootInspectDialog(
                         .fillMaxWidth()
                         .heightIn(max = 380.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (!info.ok) {
-                        Text(info.error, color = MaterialTheme.colorScheme.error)
+                        KitNoticeBanner(
+                            message = info.error,
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
                     } else {
                         InspectRow("Size", ReleaseParser.formatSizeCompact(info.fileSizeBytes))
                         InspectRow("Format", info.format + if (info.magic.isNotBlank()) " [${info.magic}]" else "")
@@ -958,7 +1613,10 @@ private fun BootInspectDialog(
 
 @Composable
 private fun InspectRow(label: String, value: String, mono: Boolean = false) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -969,7 +1627,7 @@ private fun InspectRow(label: String, value: String, mono: Boolean = false) {
             style = if (mono) {
                 MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
             } else {
-                MaterialTheme.typography.bodyMedium
+                tabularStyle(MaterialTheme.typography.bodyMedium)
             },
         )
     }

@@ -10,16 +10,26 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tonality
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -33,7 +43,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dev.bootkit.BuildConfig
@@ -43,6 +55,7 @@ import com.dev.bootkit.data.model.ThemePreference
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.notify.WorkflowNotifier
 import com.dev.bootkit.data.storage.BootkitStore
+import com.dev.bootkit.ui.theme.LocalBootkitSemanticColors
 
 private enum class SettingsModal { NONE, REPO, PAT, WORKFLOW_NOTIF, UPDATE_NOTIF, THEME }
 
@@ -66,6 +79,8 @@ fun SettingsTab(
     onOpenUpdates: () -> Unit,
 ) {
     val context = LocalContext.current
+    val sem = LocalBootkitSemanticColors.current
+    val bottomClearance = LocalBottomBarPadding.current
     var activeModal by remember { mutableStateOf(SettingsModal.NONE) }
     var pendingPermTarget by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -104,78 +119,157 @@ fun SettingsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
     ) {
-        SectionLabel("GitHub")
-        MenuRow(
-            title = "Repository",
-            subtitle = state.repo,
-            onClick = { activeModal = SettingsModal.REPO },
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        MenuRow(
-            title = "Access token (PAT)",
-            subtitle = if (state.hasPat) "Saved in Android Keystore" else "Not set (read-only)",
-            onClick = { activeModal = SettingsModal.PAT },
-        )
-
-        SectionLabel("Notifications")
-        MenuRow(
-            title = "Workflow alerts",
-            subtitle = state.workflowNotifyMode.label,
-            onClick = { activeModal = SettingsModal.WORKFLOW_NOTIF },
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        MenuRow(
-            title = "App update alerts",
-            subtitle = state.updateNotifyMode.label,
-            onClick = { activeModal = SettingsModal.UPDATE_NOTIF },
-        )
-
-        SectionLabel("Appearance")
-        MenuRow(
-            title = "Theme",
-            subtitle = state.themePreference.label,
-            onClick = { activeModal = SettingsModal.THEME },
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            MenuRow(
-                title = "Dynamic color",
-                subtitle = "Match wallpaper colors",
-                onClick = { vm.setDynamicColor(!state.dynamicColor) },
+        KitSectionLabel(text = "GitHub")
+        KitPanel {
+            KitMenuRow(
+                title = "Repository",
+                subtitle = state.repo,
+                leadingIcon = Icons.Rounded.Code,
+                onClick = { activeModal = SettingsModal.REPO },
+            )
+            KitDivider(insetStart = 50.dp)
+            KitMenuRow(
+                title = "Access token (PAT)",
+                subtitle = if (state.hasPat) "Encrypted in Android Keystore" else "Read-only access",
+                leadingIcon = Icons.Rounded.Key,
+                onClick = { activeModal = SettingsModal.PAT },
                 trailing = {
-                    Switch(
-                        checked = state.dynamicColor,
-                        onCheckedChange = vm::setDynamicColor,
+                    KitTag(
+                        label = if (state.hasPat) "Saved" else "Unset",
+                        containerColor = if (state.hasPat) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (state.hasPat) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
             )
         }
 
-        SectionLabel("App")
-        val updateSubtitle = when {
-            state.updateInfo?.isUpdateAvailable == true ->
-                "Update available: v${state.updateInfo.latestVersion} (${state.updateChannel.label})"
-            else -> "v${BuildConfig.VERSION_NAME} · ${state.updateChannel.label} channel"
-        }
-        MenuRow(
-            title = "Updates",
-            subtitle = updateSubtitle,
-            onClick = onOpenUpdates,
-        )
-        HorizontalDivider(modifier = Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        MenuRow(
-            title = "Web hub",
-            subtitle = "tekocheng.github.io/kernel-builder",
-            onClick = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://tekocheng.github.io/kernel-builder/")),
+        KitSectionLabel(text = "Notifications")
+        KitPanel {
+            KitMenuRow(
+                title = "Workflow alerts",
+                subtitle = when (state.workflowNotifyMode) {
+                    NotifyMode.OFF -> "Disabled"
+                    NotifyMode.FOREGROUND -> "While app is open"
+                    NotifyMode.ALWAYS -> "Foreground + 15m background poll"
+                },
+                leadingIcon = Icons.Rounded.NotificationsNone,
+                onClick = { activeModal = SettingsModal.WORKFLOW_NOTIF },
+                trailing = {
+                    KitTag(
+                        label = state.workflowNotifyMode.label,
+                        containerColor = if (state.workflowNotifyMode == NotifyMode.OFF) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentColor = if (state.workflowNotifyMode == NotifyMode.OFF) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
                     )
-                }
-            },
-        )
+                },
+            )
+            KitDivider(insetStart = 50.dp)
+            KitMenuRow(
+                title = "App update alerts",
+                subtitle = when (state.updateNotifyMode) {
+                    NotifyMode.OFF -> "Disabled"
+                    NotifyMode.FOREGROUND -> "Check on launch"
+                    NotifyMode.ALWAYS -> "Launch + 6h background check"
+                },
+                leadingIcon = Icons.Rounded.SystemUpdate,
+                onClick = { activeModal = SettingsModal.UPDATE_NOTIF },
+                trailing = {
+                    KitTag(
+                        label = state.updateNotifyMode.label,
+                        containerColor = if (state.updateNotifyMode == NotifyMode.OFF) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        contentColor = if (state.updateNotifyMode == NotifyMode.OFF) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                    )
+                },
+            )
+        }
+
+        KitSectionLabel(text = "Appearance")
+        KitPanel {
+            KitMenuRow(
+                title = "Theme",
+                subtitle = "Sumi-Kohaku warm palette",
+                leadingIcon = Icons.Rounded.Palette,
+                onClick = { activeModal = SettingsModal.THEME },
+                trailing = {
+                    KitTag(
+                        label = state.themePreference.label,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                KitDivider(insetStart = 50.dp)
+                KitMenuRow(
+                    title = "Dynamic color",
+                    subtitle = "Use Android wallpaper Monet colors",
+                    leadingIcon = Icons.Rounded.Tonality,
+                    onClick = { vm.setDynamicColor(!state.dynamicColor) },
+                    trailing = {
+                        Switch(
+                            checked = state.dynamicColor,
+                            onCheckedChange = vm::setDynamicColor,
+                        )
+                    },
+                )
+            }
+        }
+
+        KitSectionLabel(text = "Application")
+        KitPanel {
+            val hasUpdate = state.updateInfo?.isUpdateAvailable == true
+            val updateSubtitle = when {
+                hasUpdate -> "v${state.updateInfo?.latestVersion} ready (${state.updateChannel.label})"
+                else -> "v${BuildConfig.VERSION_NAME} · ${state.updateChannel.label} channel"
+            }
+            KitMenuRow(
+                title = "Updates",
+                subtitle = updateSubtitle,
+                leadingIcon = Icons.Rounded.SystemUpdate,
+                onClick = onOpenUpdates,
+                trailing = if (hasUpdate) {
+                    {
+                        KitTag(
+                            label = "Update",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                } else null,
+            )
+            KitDivider(insetStart = 50.dp)
+            KitMenuRow(
+                title = "Web hub",
+                subtitle = "tekocheng.github.io/kernel-builder",
+                leadingIcon = Icons.Rounded.OpenInNew,
+                onClick = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://tekocheng.github.io/kernel-builder/")),
+                        )
+                    }
+                },
+            )
+        }
+
+        Spacer(Modifier.height(bottomClearance))
     }
 
     when (activeModal) {
@@ -184,7 +278,7 @@ fun SettingsTab(
             var repoDraft by remember(state.repo) { mutableStateOf(state.repo) }
             AlertDialog(
                 onDismissRequest = { activeModal = SettingsModal.NONE },
-                title = { Text("GitHub repository") },
+                title = { Text("GitHub repository", fontWeight = FontWeight.SemiBold) },
                 text = {
                     OutlinedTextField(
                         value = repoDraft,
@@ -192,6 +286,7 @@ fun SettingsTab(
                         label = { Text("owner/repo") },
                         placeholder = { Text(BootkitStore.DEFAULT_REPO) },
                         singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 },
@@ -200,6 +295,7 @@ fun SettingsTab(
                 },
                 confirmButton = {
                     Button(
+                        shape = RoundedCornerShape(10.dp),
                         onClick = {
                             vm.saveRepo(repoDraft)
                             activeModal = SettingsModal.NONE
@@ -212,7 +308,7 @@ fun SettingsTab(
             var patDraft by remember { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { activeModal = SettingsModal.NONE },
-                title = { Text("GitHub access token") },
+                title = { Text("GitHub access token", fontWeight = FontWeight.SemiBold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
@@ -226,17 +322,25 @@ fun SettingsTab(
                             label = { Text("Fine-grained PAT") },
                             placeholder = { Text("github_pat_...") },
                             singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (state.hasPat) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = vm::testSavedPat, enabled = !state.tokenChecking) {
-                                    Text(if (state.tokenChecking) "Testing..." else "Test")
-                                }
-                                TextButton(onClick = { vm.savePat("") }) {
-                                    Text("Clear", color = MaterialTheme.colorScheme.error)
-                                }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                KitTonalButton(
+                                    text = if (state.tokenChecking) "Testing..." else "Test token",
+                                    enabled = !state.tokenChecking,
+                                    onClick = vm::testSavedPat,
+                                )
+                                KitQuietButton(
+                                    text = "Clear",
+                                    color = MaterialTheme.colorScheme.error,
+                                    onClick = { vm.savePat("") },
+                                )
                             }
                         }
                         state.tokenStatus?.let { status ->
@@ -249,6 +353,7 @@ fun SettingsTab(
                 },
                 confirmButton = {
                     Button(
+                        shape = RoundedCornerShape(10.dp),
                         onClick = {
                             vm.savePat(patDraft)
                             patDraft = ""
@@ -297,18 +402,20 @@ fun SettingsTab(
         SettingsModal.THEME -> {
             AlertDialog(
                 onDismissRequest = { activeModal = SettingsModal.NONE },
-                title = { Text("Theme") },
+                title = { Text("Theme", fontWeight = FontWeight.SemiBold) },
                 text = {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         ThemePreference.entries.forEach { mode ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         vm.setThemePreference(mode)
                                         activeModal = SettingsModal.NONE
                                     }
-                                    .padding(vertical = 8.dp),
+                                    .padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 RadioButton(
@@ -341,15 +448,17 @@ private fun NotifyModeDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(title, fontWeight = FontWeight.SemiBold) },
         text = {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 NotifyMode.entries.forEach { mode ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelect(mode) }
-                            .padding(vertical = 8.dp),
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
                         RadioButton(
@@ -357,7 +466,7 @@ private fun NotifyModeDialog(
                             onClick = { onSelect(mode) },
                         )
                         Column(modifier = Modifier.padding(top = 10.dp)) {
-                            Text(mode.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(mode.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
                                 descriptionOf(mode),
                                 style = MaterialTheme.typography.bodySmall,
