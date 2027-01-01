@@ -538,9 +538,14 @@ class KakuViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(activeDownloadName = asset.name, downloadProgress = 0f) }
             runCatching {
+                var lastPct = -1
                 github.downloadFile(asset.downloadUrl, dest, token) { done, total ->
                     val pct = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
-                    _uiState.update { it.copy(downloadProgress = pct) }
+                    val pctInt = (pct * 100f).toInt()
+                    if (pctInt != lastPct || pct == 1f) {
+                        lastPct = pctInt
+                        _uiState.update { it.copy(downloadProgress = pct) }
+                    }
                 }
             }.onSuccess { downloaded ->
                 val expected = expectedSha256.trim().lowercase(Locale.US)

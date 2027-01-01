@@ -2,6 +2,20 @@ package com.dev.kaku.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -94,7 +108,9 @@ fun ActionsTab(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier
+                .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -140,77 +156,92 @@ fun ActionsTab(
             }
         }
 
-        if (state.actionsLoading) {
+        AnimatedVisibility(
+            visible = state.actionsLoading,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        if (section == 0) {
-            when {
-                !state.runsError.isNullOrBlank() -> {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Could not load recent runs", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                        Text(state.runsError, style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(onClick = vm::refreshActions) { Text("Retry runs") }
-                    }
-                }
-                !state.actionsLoading && state.runs.isEmpty() -> {
-                    Text(
-                        "No workflow runs returned yet for ${state.repo}.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(20.dp),
-                    )
-                }
-                else -> {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(state.runs, key = { it.id }) { run ->
-                            RunRow(
-                                run = run,
-                                onClick = { selectedRunId = run.id },
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
+        AnimatedContent(
+            targetState = section,
+            transitionSpec = {
+                val dir = if (targetState > initialState) 1 else -1
+                (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 5 * dir } + fadeIn(tween(180)))
+                    .togetherWith(slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 5 * dir } + fadeOut(tween(140)))
+            },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            label = "actionsSection",
+        ) { activeSection ->
+            if (activeSection == 0) {
+                when {
+                    !state.runsError.isNullOrBlank() -> {
+                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Could not load recent runs", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                            Text(state.runsError, style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = vm::refreshActions) { Text("Retry runs") }
                         }
-                        item { Spacer(Modifier.padding(bottom = 12.dp)) }
                     }
-                }
-            }
-        } else {
-            when {
-                !state.workflowsError.isNullOrBlank() -> {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Could not load workflows", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
-                        Text(state.workflowsError, style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(onClick = vm::refreshActions) { Text("Retry workflows") }
+                    !state.actionsLoading && state.runs.isEmpty() -> {
+                        Text(
+                            "No workflow runs returned yet for ${state.repo}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp),
+                        )
                     }
-                }
-                !state.actionsLoading && filteredWorkflows.isEmpty() -> {
-                    Text(
-                        "No active workflows found for this filter.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(20.dp),
-                    )
-                }
-                else -> {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(filteredWorkflows, key = { it.fileName }) { wf ->
-                            WorkflowRow(
-                                wf = wf,
-                                hasPat = state.hasPat,
-                                onOpenDispatch = { vm.openWorkflowDispatch(wf) },
-                                onOpenUrl = openUrl,
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 20.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
+                    else -> {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(state.runs, key = { it.id }) { run ->
+                                RunRow(
+                                    run = run,
+                                    onClick = { selectedRunId = run.id },
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                            }
+                            item { Spacer(Modifier.padding(bottom = 12.dp)) }
                         }
-                        item { Spacer(Modifier.padding(bottom = 12.dp)) }
+                    }
+                }
+            } else {
+                when {
+                    !state.workflowsError.isNullOrBlank() -> {
+                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Could not load workflows", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                            Text(state.workflowsError, style = MaterialTheme.typography.bodySmall)
+                            OutlinedButton(onClick = vm::refreshActions) { Text("Retry workflows") }
+                        }
+                    }
+                    !state.actionsLoading && filteredWorkflows.isEmpty() -> {
+                        Text(
+                            "No active workflows found for this filter.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(20.dp),
+                        )
+                    }
+                    else -> {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            items(filteredWorkflows, key = { it.fileName }) { wf ->
+                                WorkflowRow(
+                                    wf = wf,
+                                    hasPat = state.hasPat,
+                                    onOpenDispatch = { vm.openWorkflowDispatch(wf) },
+                                    onOpenUrl = openUrl,
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 20.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                            }
+                            item { Spacer(Modifier.padding(bottom = 12.dp)) }
+                        }
                     }
                 }
             }

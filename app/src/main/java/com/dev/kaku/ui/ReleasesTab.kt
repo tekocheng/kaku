@@ -1,5 +1,13 @@
 package com.dev.kaku.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -79,7 +87,9 @@ fun ReleasesTab(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier
+                .animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
@@ -153,8 +163,15 @@ fun ReleasesTab(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        if (state.releasesLoading) {
+        AnimatedVisibility(
+            visible = state.releasesLoading,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        if (state.releasesLoading) {
             Text(
                 "Loading releases from ${state.repo}...",
                 style = MaterialTheme.typography.bodySmall,

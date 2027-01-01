@@ -2,6 +2,11 @@ package com.dev.kaku.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,11 +88,25 @@ fun SlotsTab(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        if (state.deviceLoading) {
+        AnimatedVisibility(
+            visible = state.deviceLoading,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
-        state.deviceError?.let { err ->
+        var lastError by remember { mutableStateOf("") }
+        LaunchedEffect(state.deviceError) {
+            state.deviceError?.let { lastError = it }
+        }
+        val displayError = state.deviceError ?: lastError
+
+        AnimatedVisibility(
+            visible = !state.deviceError.isNullOrBlank(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -98,7 +118,7 @@ fun SlotsTab(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        err,
+                        displayError,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.weight(1f).padding(end = 8.dp),

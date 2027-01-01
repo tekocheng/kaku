@@ -2,6 +2,19 @@ package com.dev.kaku.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,16 +23,35 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
@@ -38,12 +70,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,10 +84,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,6 +99,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.dev.kaku.BuildConfig
 import com.dev.kaku.R
 import com.dev.kaku.data.model.BootImageInspection
@@ -69,7 +107,23 @@ import com.dev.kaku.data.model.RebootTarget
 import com.dev.kaku.data.model.UpdateChannel
 import com.dev.kaku.data.parser.ReleaseParser
 
-private val TAB_LABELS = listOf("Flash", "Releases", "Actions", "Settings")
+private data class NavTabSpec(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+)
+
+private val NAV_TABS = listOf(
+    NavTabSpec("Flash", Icons.Filled.Memory, Icons.Outlined.Memory),
+    NavTabSpec("Releases", Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
+    NavTabSpec("Actions", Icons.Filled.PlayCircle, Icons.Outlined.PlayCircle),
+    NavTabSpec("Settings", Icons.Filled.Settings, Icons.Outlined.Settings),
+)
+
+private val PagerSpringSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +134,34 @@ fun KakuRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     var showUpdatesSheet by remember { mutableStateOf(false) }
     var showRebootSheet by remember { mutableStateOf(false) }
+    var pagesWarm by remember { mutableStateOf(false) }
+    val pagerState = rememberPagerState(
+        initialPage = state.selectedTab.coerceIn(0, NAV_TABS.lastIndex),
+        pageCount = { NAV_TABS.size },
+    )
+    val latestSelectedTab by rememberUpdatedState(state.selectedTab)
+
+    // Warm sibling pages after first frame so swipes never stall during initial launch.
+    LaunchedEffect(Unit) { pagesWarm = true }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { settled ->
+                if (settled != latestSelectedTab) vm.selectTab(settled)
+            }
+    }
+
+    LaunchedEffect(state.selectedTab) {
+        val target = state.selectedTab.coerceIn(0, NAV_TABS.lastIndex)
+        if (pagerState.settledPage != target || pagerState.currentPageOffsetFraction != 0f) {
+            pagerState.animateScrollToPage(target, animationSpec = PagerSpringSpec)
+        }
+    }
+
+    BackHandler(enabled = state.selectedTab != 0) {
+        vm.selectTab(0)
+    }
 
     LaunchedEffect(state.noticeMessage) {
         val msg = state.noticeMessage ?: return@LaunchedEffect
@@ -94,18 +176,77 @@ fun KakuRoot(
         it.conclusion == "failure" || it.conclusion == "timed_out"
     } == true
     val hasAppUpdate = state.updateInfo?.isUpdateAvailable == true
+    val horizontalInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
+    val visualTab = pagerState.currentPage
+    val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        bottomBar = {
+            AnimatedVisibility(
+                visible = !imeOpen,
+                enter = expandVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeIn(tween(150)),
+                exit = shrinkVertically(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(120)),
+            ) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    windowInsets = NavigationBarDefaults.windowInsets.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+                ) {
+                    NAV_TABS.forEachIndexed { idx, spec ->
+                        val selected = visualTab == idx
+                        val dotColor = if (idx == 2) {
+                            when {
+                                hasActiveRun -> MaterialTheme.colorScheme.primary
+                                latestRunFailed -> MaterialTheme.colorScheme.error
+                                else -> null
+                            }
+                        } else null
+                        val tabA11y = when {
+                            idx == 2 && hasActiveRun -> "${spec.label}, active run"
+                            idx == 2 && latestRunFailed -> "${spec.label}, latest run failed"
+                            else -> spec.label
+                        }
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { if (state.selectedTab != idx) vm.selectTab(idx) },
+                            modifier = Modifier.semantics { contentDescription = tabA11y },
+                            icon = {
+                                BadgedBox(
+                                    badge = {
+                                        if (dotColor != null) {
+                                            Badge(containerColor = dotColor)
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) spec.selectedIcon else spec.unselectedIcon,
+                                        contentDescription = null,
+                                    )
+                                }
+                            },
+                            label = {
+                                Text(
+                                    text = spec.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .safeDrawingPadding(),
+                .consumeWindowInsets(innerPadding)
+                .statusBarsPadding()
+                .windowInsetsPadding(horizontalInsets),
         ) {
             Row(
                 modifier = Modifier
@@ -127,20 +268,26 @@ fun KakuRoot(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
-                        val subtitle = when (state.selectedTab) {
+                        val subtitle = when (visualTab) {
                             0 -> if (state.device.codename != "unknown") {
                                 "${state.device.codename} · ${if (state.device.hasRoot) state.device.rootLabel else "No root"}"
                             } else "Kernel flasher"
                             1, 2 -> state.repo
                             else -> "v${BuildConfig.VERSION_NAME}"
                         }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        AnimatedContent(
+                            targetState = subtitle,
+                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                            label = "headerSubtitle",
+                        ) { text ->
+                            Text(
+                                text = text,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -168,10 +315,14 @@ fun KakuRoot(
                             )
                         }
                     }
-                    if (state.selectedTab != 3) {
+                    AnimatedVisibility(
+                        visible = visualTab != 3,
+                        enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.85f),
+                        exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.85f),
+                    ) {
                         IconButton(
                             onClick = {
-                                when (state.selectedTab) {
+                                when (visualTab) {
                                     0 -> vm.refreshDevice()
                                     1 -> vm.refreshReleases()
                                     2 -> vm.refreshActions()
@@ -188,59 +339,29 @@ fun KakuRoot(
                 }
             }
 
-            PrimaryTabRow(
-                selectedTabIndex = state.selectedTab,
-                containerColor = MaterialTheme.colorScheme.background,
-            ) {
-                TAB_LABELS.forEachIndexed { idx, label ->
-                    val dotColor = if (idx == 2) {
-                        when {
-                            hasActiveRun -> MaterialTheme.colorScheme.primary
-                            latestRunFailed -> MaterialTheme.colorScheme.error
-                            else -> null
-                        }
-                    } else null
-                    val tabA11y = when {
-                        idx == 2 && hasActiveRun -> "$label, active run"
-                        idx == 2 && latestRunFailed -> "$label, latest run failed"
-                        else -> label
-                    }
-                    Tab(
-                        selected = state.selectedTab == idx,
-                        onClick = { vm.selectTab(idx) },
-                        modifier = Modifier.semantics { contentDescription = tabA11y },
-                        text = {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    fontWeight = if (state.selectedTab == idx) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                                if (dotColor != null) {
-                                    Badge(
-                                        modifier = Modifier.size(7.dp),
-                                        containerColor = dotColor,
-                                    )
-                                }
-                            }
-                        },
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = if (pagesWarm) 3 else 0,
+                flingBehavior = PagerDefaults.flingBehavior(
+                    state = pagerState,
+                    snapAnimationSpec = PagerSpringSpec,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) { page ->
+                when (page) {
+                    0 -> SlotsTab(state = state, vm = vm)
+                    1 -> ReleasesTab(state = state, vm = vm)
+                    2 -> ActionsTab(state = state, vm = vm)
+                    3 -> SettingsTab(
+                        state = state,
+                        vm = vm,
+                        onOpenUpdates = { showUpdatesSheet = true },
                     )
                 }
-            }
-
-            when (state.selectedTab) {
-                0 -> SlotsTab(state = state, vm = vm)
-                1 -> ReleasesTab(state = state, vm = vm)
-                2 -> ActionsTab(state = state, vm = vm)
-                3 -> SettingsTab(
-                    state = state,
-                    vm = vm,
-                    onOpenUpdates = { showUpdatesSheet = true },
-                )
             }
         }
     }
