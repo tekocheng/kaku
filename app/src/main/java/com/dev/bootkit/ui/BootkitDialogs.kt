@@ -473,9 +473,9 @@ internal fun RebootSheet(
 internal fun ConfirmActionDialog(
     pending: PendingConfirm,
     onDismiss: () -> Unit,
-    onConfirm: (deleteGitTag: Boolean) -> Unit,
+    onConfirm: (secondaryOption: Boolean) -> Unit,
 ) {
-    var deleteTagChecked by remember(pending) { mutableStateOf(false) }
+    var secondaryChecked by remember(pending) { mutableStateOf(false) }
     val (title, body, confirmLabel, destructive) = when (pending) {
         is PendingConfirm.FlashAk3 -> {
             val shaLine = when {
@@ -519,12 +519,43 @@ internal fun ConfirmActionDialog(
             "Delete asset",
             true,
         )
-        is PendingConfirm.DeleteRelease -> Quadruple(
-            "Delete release ${pending.tagName}",
-            "Permanently delete release ${pending.tagName} and all of its assets from ${pending.repo}. This cannot be undone.",
-            "Delete release",
-            true,
-        )
+        is PendingConfirm.DeleteRelease -> {
+            val tagLabel = pending.tagName.ifBlank { "draft" }
+            Quadruple(
+                "Delete release $tagLabel",
+                "Permanently delete release $tagLabel and all of its assets from ${pending.repo}. This cannot be undone.",
+                "Delete release",
+                true,
+            )
+        }
+        is PendingConfirm.PromoteRelease -> if (pending.fromDraft) {
+            val tagLabel = pending.tagName.ifBlank { "release" }
+            val draftBody = if (pending.tagName.isBlank()) {
+                "This draft release has no git tag yet. Assign a tag on GitHub before publishing."
+            } else {
+                "Publish this draft release publicly on ${pending.repo}."
+            }
+            Quadruple(
+                "Publish draft $tagLabel",
+                draftBody,
+                "Publish",
+                false,
+            )
+        } else {
+            Quadruple(
+                "Promote ${pending.tagName} to stable",
+                "Remove the pre-release flag from ${pending.tagName} on ${pending.repo}.",
+                "Promote",
+                false,
+            )
+        }
+    }
+
+    val blockedUntaggedDraft = pending is PendingConfirm.PromoteRelease && pending.fromDraft && pending.tagName.isBlank()
+    val checkboxLabel = when (pending) {
+        is PendingConfirm.DeleteRelease -> pending.tagName.takeIf { it.isNotBlank() }?.let { "Also delete git tag $it" }
+        is PendingConfirm.PromoteRelease -> if (pending.fromDraft && !blockedUntaggedDraft) "Publish as pre-release" else null
+        else -> null
     }
 
     AlertDialog(
@@ -533,21 +564,21 @@ internal fun ConfirmActionDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(body, style = MaterialTheme.typography.bodyMedium)
-                if (pending is PendingConfirm.DeleteRelease) {
+                if (checkboxLabel != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 44.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { deleteTagChecked = !deleteTagChecked },
+                            .clickable { secondaryChecked = !secondaryChecked },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(
-                            checked = deleteTagChecked,
-                            onCheckedChange = { deleteTagChecked = it },
+                            checked = secondaryChecked,
+                            onCheckedChange = { secondaryChecked = it },
                         )
                         Text(
-                            text = "Also delete git tag ${pending.tagName}",
+                            text = checkboxLabel,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -559,7 +590,8 @@ internal fun ConfirmActionDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(deleteTagChecked) },
+                enabled = !blockedUntaggedDraft,
+                onClick = { onConfirm(secondaryChecked) },
                 shape = RoundedCornerShape(10.dp),
                 colors = if (destructive) {
                     ButtonDefaults.buttonColors(

@@ -54,7 +54,7 @@ class GitHubClient {
             val url = buildRepoApiUrl(repo, listOf("releases"), mapOf("per_page" to "40"))
             val body = executeGetWithPublicFallback(url, token, repo, "Contents: Read")
             json.decodeFromString(ListSerializer(GitHubRelease.serializer()), body)
-                .filter { !it.draft && it.tagName.lowercase(Locale.US) !in ReleaseParser.IGNORED_TAGS }
+                .filter { it.tagName.lowercase(Locale.US) !in ReleaseParser.IGNORED_TAGS }
                 .map { ReleaseParser.toViewItem(it) }
         }
 
@@ -237,6 +237,48 @@ class GitHubClient {
             val suffix = if (failedOnly) "rerun-failed-jobs" else "rerun"
             postAction(buildRepoApiUrl(repo, listOf("actions", "runs", runId.toString(), suffix)), clean, "{}", repo)
         }
+
+    suspend fun updateRelease(
+        repo: String,
+        token: String,
+        releaseId: Long,
+        tagName: String,
+        name: String? = null,
+        body: String? = null,
+        draft: Boolean? = null,
+        prerelease: Boolean? = null,
+    ): GitHubRelease = withContext(Dispatchers.IO) {
+        val clean = sanitizePat(token)
+        if (clean.isBlank()) throw IOException("Add a GitHub PAT in Settings (Contents: Read & write) to edit releases.")
+        if (tagName.trim().lowercase(Locale.US) in ReleaseParser.IGNORED_TAGS) {
+            throw IOException("Refused to modify protected internal release '$tagName'.")
+        }
+        require(releaseId > 0L) { "Invalid release ID." }
+        val payload = buildJsonObject {
+            if (name != null) put("name", name)
+            if (body != null) put("body", body)
+            if (draft != null) put("draft", draft)
+            if (prerelease != null) put("prerelease", prerelease)
+        }.toString()
+        BootkitHttp.execute(
+            url = buildRepoApiUrl(repo, listOf("releases", releaseId.toString())),
+            method = "PATCH",
+            headers = buildHeaders(clean),
+            jsonBody = payload,
+            connectTimeoutMs = 20_000,
+            readTimeoutMs = 60_000,
+        ).use { resp ->
+            val text = BootkitHttp.readBoundedString(
+                resp,
+                if (resp.isSuccessful) MAX_TEXT_BODY_BYTES else MAX_ERROR_BODY_BYTES,
+                if (resp.isSuccessful) "GitHub response" else "GitHub error",
+            )
+            if (!resp.isSuccessful) {
+                throw IOException(formatError(resp.code, text, repo, true, "Contents: Read & write"))
+            }
+            json.decodeFromString(GitHubRelease.serializer(), text)
+        }
+    }
 
     suspend fun deleteReleaseAsset(repo: String, token: String, assetId: Long): Unit =
         withContext(Dispatchers.IO) {

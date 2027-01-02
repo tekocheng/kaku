@@ -357,6 +357,23 @@ class BootkitCoreTest {
             blockedBlank = e.message.orEmpty().contains("PAT")
         }
         assertTrue(blockedBlank)
+
+        var blockedUpdateTag = false
+        try {
+            kotlinx.coroutines.runBlocking {
+                client.updateRelease("tekocheng/kernel-builder", "ghp_dummy", 1L, "melt-seed", draft = false)
+            }
+        } catch (e: IOException) {
+            blockedUpdateTag = e.message.orEmpty().contains("protected")
+        }
+        assertTrue(blockedUpdateTag)
+
+        val origBody = "<!-- release-audit:{\"device\":\"marble\"} -->\n\nOld caption"
+        val merged = ReleaseParser.mergeNotesWithHiddenMarkers(origBody, "Updated caption")
+        assertTrue(merged.startsWith("<!-- release-audit:{\"device\":\"marble\"} -->"))
+        assertTrue(merged.endsWith("Updated caption"))
+        assertEquals("Updated caption", ReleaseParser.stripMarkers(merged))
+        assertEquals("Plain caption", ReleaseParser.mergeNotesWithHiddenMarkers("No marker", "Plain caption"))
     }
 
     @Test

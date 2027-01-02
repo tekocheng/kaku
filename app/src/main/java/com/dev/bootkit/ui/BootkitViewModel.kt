@@ -94,6 +94,12 @@ sealed interface PendingConfirm {
         val tagName: String,
         val repo: String,
     ) : PendingConfirm
+    data class PromoteRelease(
+        val releaseId: Long,
+        val tagName: String,
+        val repo: String,
+        val fromDraft: Boolean,
+    ) : PendingConfirm
 }
 
 data class BootkitUiState(
@@ -420,6 +426,58 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun requestPromoteRelease(item: ReleaseViewItem) {
+        _uiState.update {
+            it.copy(
+                pendingConfirm = PendingConfirm.PromoteRelease(
+                    releaseId = item.release.id,
+                    tagName = item.release.tagName,
+                    repo = it.repo,
+                    fromDraft = item.release.draft,
+                ),
+            )
+        }
+    }
+
+    fun updateReleaseDetails(
+        item: ReleaseViewItem,
+        newTitle: String,
+        newCleanNotes: String,
+        newPrerelease: Boolean,
+    ) {
+        val repo = _uiState.value.repo
+        val token = store.getGitHubPat()
+        val mergedBody = ReleaseParser.mergeNotesWithHiddenMarkers(item.release.body, newCleanNotes)
+        viewModelScope.launch {
+            _uiState.update { it.copy(releasesLoading = true) }
+            runCatching {
+                github.updateRelease(
+                    repo = repo,
+                    token = token,
+                    releaseId = item.release.id,
+                    tagName = item.release.tagName,
+                    name = newTitle.trim(),
+                    body = mergedBody,
+                    prerelease = newPrerelease,
+                )
+            }.onSuccess { updated ->
+                _uiState.update { cur ->
+                    cur.copy(
+                        releasesLoading = false,
+                        releases = cur.releases.map { existing ->
+                            if (existing.release.id == updated.id) ReleaseParser.toViewItem(updated) else existing
+                        },
+                    )
+                }
+                val label = updated.name?.ifBlank { updated.tagName } ?: updated.tagName
+                postNotice("Updated $label.")
+            }.onFailure { exc ->
+                _uiState.update { it.copy(releasesLoading = false) }
+                postNotice(exc.message ?: "Could not update release.")
+            }
+        }
+    }
+
     fun executeBackup(slotSuffix: String, partitions: List<String>) {
         if (partitions.isEmpty()) {
             postNotice("Select at least one partition to back up.")
@@ -435,7 +493,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun confirmPendingAction(deleteGitTag: Boolean = false) {
+    fun confirmPendingAction(secondaryOption: Boolean = false) {
         val action = _uiState.value.pendingConfirm ?: return
         _uiState.update { it.copy(pendingConfirm = null) }
         when (action) {
@@ -501,14 +559,49 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 val token = store.getGitHubPat()
                 viewModelScope.launch {
                     runCatching {
-                        github.deleteRelease(action.repo, token, action.releaseId, action.tagName, deleteGitTag)
+                        github.deleteRelease(action.repo, token, action.releaseId, action.tagName, secondaryOption)
                     }.onSuccess {
                         _uiState.update { cur ->
                             cur.copy(releases = cur.releases.filterNot { it.release.id == action.releaseId })
                         }
-                        val suffix = if (deleteGitTag) " and tag" else ""
+                        val suffix = if (secondaryOption) " and tag" else ""
                         postNotice("Deleted release ${action.tagName}$suffix.")
                     }.onFailure { exc -> postNotice(exc.message ?: "Could not delete release.") }
+                }
+            }
+            is PendingConfirm.PromoteRelease -> {
+                val token = store.getGitHubPat()
+                val targetPrerelease = if (action.fromDraft) secondaryOption else false
+                viewModelScope.launch {
+                    _uiState.update { it.copy(releasesLoading = true) }
+                    runCatching {
+                        github.updateRelease(
+                            repo = action.repo,
+                            token = token,
+                            releaseId = action.releaseId,
+                            tagName = action.tagName,
+                            draft = false,
+                            prerelease = targetPrerelease,
+                        )
+                    }.onSuccess { updated ->
+                        _uiState.update { cur ->
+                            cur.copy(
+                                releasesLoading = false,
+                                releases = cur.releases.map { existing ->
+                                    if (existing.release.id == updated.id) ReleaseParser.toViewItem(updated) else existing
+                                },
+                            )
+                        }
+                        val msg = when {
+                            action.fromDraft && targetPrerelease -> "Published ${action.tagName} as pre-release."
+                            action.fromDraft -> "Published ${action.tagName}."
+                            else -> "Promoted ${action.tagName} to stable."
+                        }
+                        postNotice(msg)
+                    }.onFailure { exc ->
+                        _uiState.update { it.copy(releasesLoading = false) }
+                        postNotice(exc.message ?: "Could not promote release.")
+                    }
                 }
             }
         }
@@ -580,17 +673,29 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun downloadReleaseAsset(asset: ReleaseAsset, expectedSha256: String, flashAfter: Boolean) {
+    fun downloadReleaseAsset(
+        asset: ReleaseAsset,
+        expectedSha256: String,
+        flashAfter: Boolean,
+        isDraftRelease: Boolean = false,
+    ) {
         if (_uiState.value.activeDownloadName != null) return
+        val repo = _uiState.value.repo
         val dir = downloadsCacheDir().apply { mkdirs() }
         val safeName = sanitizeFileName(asset.name, "release-asset.bin")
         val dest = File(dir, safeName)
         val token = store.getGitHubPat()
+        // Draft release assets require the authenticated API asset URL instead of browser_download_url.
+        val resolvedUrl = if (isDraftRelease && asset.id > 0L && token.isNotBlank()) {
+            GitHubClient.buildRepoApiUrl(repo, listOf("releases", "assets", asset.id.toString()))
+        } else {
+            asset.downloadUrl
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(activeDownloadName = asset.name, downloadProgress = 0f) }
             runCatching {
                 var lastPct = -1
-                github.downloadFile(asset.downloadUrl, dest, token) { done, total ->
+                github.downloadFile(resolvedUrl, dest, token) { done, total ->
                     val pct = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
                     val pctInt = (pct * 100f).toInt()
                     if (pctInt != lastPct || pct == 1f) {
@@ -626,9 +731,11 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 } else {
-                    val savedLabel = runCatching { saveToPublicDownloads(downloaded, safeName) }
-                        .onSuccess { downloaded.delete() }
-                        .getOrNull()
+                    val savedLabel = try {
+                        runCatching { saveToPublicDownloads(downloaded, safeName) }.getOrNull()
+                    } finally {
+                        downloaded.delete()
+                    }
                     if (savedLabel != null) {
                         postNotice("Saved to $savedLabel (${actual.take(12)}...).")
                     } else {
@@ -854,6 +961,8 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val has = store.getGitHubPat().isNotBlank()
+        lastReleasesSyncMs = 0L
+        lastActionsSyncMs = 0L
         _uiState.update { it.copy(hasPat = has, tokenStatus = if (has) "Token saved in Keystore." else "Token cleared.") }
     }
 

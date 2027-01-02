@@ -27,7 +27,7 @@ Bootkit is a standalone Kotlin and Jetpack Compose Material 3 app split out from
 | In-app Stable/CI update checks and notifications | Yes | Yes | Optional |
 | A/B slot status, `bootctl` slot switch, and reboot targets | - | Yes | - |
 | Flash AnyKernel3 ZIPs, flash raw `.img` partitions, backup and restore | - | Yes | - |
-| Dispatch, cancel, or rerun workflows; delete releases or assets | - | - | Required |
+| Dispatch, cancel, or rerun workflows; edit, publish, or delete releases | - | - | Required |
 
 ---
 
@@ -51,7 +51,7 @@ Browses releases from the configured repository (`tekocheng/kernel-builder` by d
 - Auto-filters by detected ROM source (AOSPA, Bianca, Evolution X, PixelOS, LineageOS, crDroid, InfinityX, Lunaris, Bouquet, Melt) when matching releases exist, with live search across tags, `uname`, and asset names.
 - Parses release audit markers and notes for `uname`, KMI status, SUSFS/NoMount badges, and per-asset SHA-256 hashes.
 - Downloads assets with progress (512 MiB cap), discards mismatches when a SHA-256 hash is available, exports standalone downloads to `Downloads/Bootkit/`, and hands verified AnyKernel3 ZIPs straight into the flash confirmation dialog.
-- Supports deleting release assets or releases (and optionally their git tags) when a PAT with `Contents: Read & write` is configured, while blocking protected internal tags.
+- Supports viewing and publishing draft releases, promoting pre-releases to stable, editing release titles/captions (preserving hidden audit markers), and deleting assets, releases, or git tags when a PAT with `Contents: Read & write` is configured, while blocking protected internal tags.
 
 ### Actions
 

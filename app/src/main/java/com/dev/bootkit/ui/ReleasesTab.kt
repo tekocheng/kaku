@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,17 +29,24 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Publish
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -89,6 +96,7 @@ fun ReleasesTab(
     val bottomClearance = LocalBottomBarPadding.current
     var showFilterSheet by remember { mutableStateOf(false) }
     var selectedReleaseId by remember { mutableStateOf<Long?>(null) }
+    var editingReleaseId by remember { mutableStateOf<Long?>(null) }
 
     val availableSources = remember(state.releases) {
         val present = state.releases.map { it.sourceLabel }.toSet()
@@ -110,6 +118,9 @@ fun ReleasesTab(
 
     val selectedItem = remember(selectedReleaseId, state.releases) {
         selectedReleaseId?.let { id -> state.releases.firstOrNull { it.release.id == id } }
+    }
+    val editingItem = remember(editingReleaseId, state.releases) {
+        editingReleaseId?.let { id -> state.releases.firstOrNull { it.release.id == id } }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -474,11 +485,19 @@ fun ReleasesTab(
             downloading = state.activeDownloadName != null,
             onDownload = { asset, sha, flash ->
                 selectedReleaseId = null
-                vm.downloadReleaseAsset(asset, sha, flash)
+                vm.downloadReleaseAsset(asset, sha, flash, isDraftRelease = item.release.draft)
             },
             onCopySha = { sha ->
                 clipboard.setText(AnnotatedString(sha))
                 vm.notifyUser("SHA-256 copied.")
+            },
+            onEditRelease = {
+                selectedReleaseId = null
+                editingReleaseId = item.release.id
+            },
+            onPromoteRelease = {
+                selectedReleaseId = null
+                vm.requestPromoteRelease(item)
             },
             onDeleteAsset = { asset ->
                 selectedReleaseId = null
@@ -489,6 +508,17 @@ fun ReleasesTab(
                 vm.requestDeleteRelease(item)
             },
             onDismiss = { selectedReleaseId = null },
+        )
+    }
+
+    editingItem?.let { item ->
+        EditReleaseDialog(
+            item = item,
+            onDismiss = { editingReleaseId = null },
+            onSave = { title, notes, prerelease ->
+                editingReleaseId = null
+                vm.updateReleaseDetails(item, title, notes, prerelease)
+            },
         )
     }
 }
@@ -573,11 +603,11 @@ private fun ReleaseCard(
                 item.badges
                     .filter { it != item.sourceLabel && it != item.managerLabel && !it.startsWith("KMI", ignoreCase = true) }
                     .forEach { badge ->
-                        val isBeta = badge.equals("Beta", ignoreCase = true)
+                        val isWarning = badge.equals("Beta", ignoreCase = true) || badge.equals("Draft", ignoreCase = true)
                         KitTag(
                             label = badge,
-                            containerColor = if (isBeta) sem.warningContainer else MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = if (isBeta) sem.onWarningContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                            containerColor = if (isWarning) sem.warningContainer else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (isWarning) sem.onWarningContainer else MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                 if (assetCount > 0) {
@@ -611,10 +641,13 @@ private fun ReleaseDetailSheet(
     downloading: Boolean,
     onDownload: (ReleaseAsset, String, Boolean) -> Unit,
     onCopySha: (String) -> Unit,
+    onEditRelease: () -> Unit,
+    onPromoteRelease: () -> Unit,
     onDeleteAsset: (ReleaseAsset) -> Unit,
     onDeleteRelease: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val sem = LocalBootkitSemanticColors.current
     var notesExpanded by remember(item.release.id) { mutableStateOf(false) }
     val flashableAssets = item.release.assets.filter {
         it.name.endsWith(".zip", ignoreCase = true) || it.name.endsWith(".img", ignoreCase = true)
@@ -635,13 +668,29 @@ private fun ReleaseDetailSheet(
                 modifier = Modifier.padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text(
+                        item.release.name?.ifBlank { item.release.tagName } ?: item.release.tagName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    if (item.release.draft || item.release.prerelease) {
+                        KitTag(
+                            label = if (item.release.draft) "Draft" else "Pre-release",
+                            containerColor = sem.warningContainer,
+                            contentColor = sem.onWarningContainer,
+                        )
+                    }
+                }
                 Text(
-                    item.release.name?.ifBlank { item.release.tagName } ?: item.release.tagName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    "${item.release.tagName} · ${item.publishedDate}",
+                    listOf(item.release.tagName.ifBlank { "untagged" }, item.publishedDate)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · "),
                     style = tabularStyle(MaterialTheme.typography.bodySmall),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -650,6 +699,24 @@ private fun ReleaseDetailSheet(
                         item.uname,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (hasPat && (item.release.draft || item.release.prerelease)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KitPrimaryButton(
+                        text = if (item.release.draft) "Publish draft" else "Promote to stable",
+                        icon = Icons.Rounded.Publish,
+                        onClick = onPromoteRelease,
+                    )
+                    KitTonalButton(
+                        text = "Edit caption",
+                        icon = Icons.Rounded.Edit,
+                        onClick = onEditRelease,
                     )
                 }
             }
@@ -717,18 +784,23 @@ private fun ReleaseDetailSheet(
             }
 
             if (item.cleanNotes.isNotBlank() || hasPat) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (item.cleanNotes.isNotBlank()) {
                         KitQuietButton(
                             text = if (notesExpanded) "Hide notes" else "Release notes",
                             onClick = { notesExpanded = !notesExpanded },
                         )
-                    } else {
-                        Spacer(Modifier.height(1.dp))
+                    }
+                    if (hasPat && !item.release.draft && !item.release.prerelease) {
+                        KitQuietButton(
+                            text = "Edit caption",
+                            icon = Icons.Rounded.Edit,
+                            onClick = onEditRelease,
+                        )
                     }
                     if (hasPat) {
                         KitQuietButton(
@@ -752,4 +824,80 @@ private fun ReleaseDetailSheet(
             }
         }
     }
+}
+
+@Composable
+private fun EditReleaseDialog(
+    item: ReleaseViewItem,
+    onDismiss: () -> Unit,
+    onSave: (title: String, cleanNotes: String, prerelease: Boolean) -> Unit,
+) {
+    var titleDraft by remember(item.release.id) {
+        mutableStateOf(item.release.name?.ifBlank { item.release.tagName } ?: item.release.tagName)
+    }
+    var notesDraft by remember(item.release.id) { mutableStateOf(item.cleanNotes) }
+    var prereleaseDraft by remember(item.release.id) { mutableStateOf(item.release.prerelease) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit release", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = titleDraft,
+                    onValueChange = { titleDraft = it },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = notesDraft,
+                    onValueChange = { notesDraft = it },
+                    label = { Text("Caption / release notes") },
+                    supportingText = { Text("Hidden audit markers are preserved automatically.") },
+                    minLines = 4,
+                    maxLines = 10,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Pre-release", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Mark as beta/testing build",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = prereleaseDraft,
+                        onCheckedChange = { prereleaseDraft = it },
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+        confirmButton = {
+            Button(
+                enabled = titleDraft.isNotBlank(),
+                shape = RoundedCornerShape(10.dp),
+                onClick = { onSave(titleDraft, notesDraft, prereleaseDraft) },
+            ) {
+                Text("Save")
+            }
+        },
+    )
 }

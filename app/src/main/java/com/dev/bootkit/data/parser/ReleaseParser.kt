@@ -122,6 +122,18 @@ object ReleaseParser {
         return HIDDEN_MARKER_RE.replace(body, "").trim()
     }
 
+    // Preserve hidden metadata comments (such as release-audit) when saving edited notes.
+    fun mergeNotesWithHiddenMarkers(originalBody: String?, editedCleanNotes: String): String {
+        val preserved = HIDDEN_MARKER_RE.findAll(originalBody.orEmpty())
+            .map { it.value.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        val clean = editedCleanNotes.trim()
+        if (preserved.isEmpty()) return clean
+        val header = preserved.joinToString("\n")
+        return if (clean.isEmpty()) header else "$header\n\n$clean"
+    }
+
     fun detectDeviceSourceLabel(
         romDisplay: String,
         unameRelease: String,
@@ -215,6 +227,7 @@ object ReleaseParser {
             if (entry?.susfs == "y" || body.contains("SUSFS", ignoreCase = true)) add("SUSFS")
             if (entry?.nomount == "y" || body.contains("NoMount", ignoreCase = true)) add("NoMount")
             if (kmiStatus.equals("ok", ignoreCase = true)) add("KMI OK")
+            if (rel.draft) add("Draft")
             if (rel.prerelease) add("Beta")
         }.distinct()
         return ReleaseViewItem(
