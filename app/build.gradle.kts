@@ -5,8 +5,15 @@ plugins {
 }
 
 // Apply google-services only when Firebase config is present so FOSS/CI builds without it still pass.
-if (file("google-services.json").isFile) {
+val googleServicesFile = file("google-services.json")
+if (googleServicesFile.isFile) {
     apply(plugin = "com.google.gms.google-services")
+    // Skip debug Firebase generation unless com.dev.bootkit.debug is registered in google-services.json.
+    if (!googleServicesFile.readText().contains("\"com.dev.bootkit.debug\"")) {
+        tasks.matching { it.name == "processDebugGoogleServices" }.configureEach {
+            enabled = false
+        }
+    }
 }
 
 android {
