@@ -59,12 +59,12 @@ Splits recent workflow runs and repository workflows into a segmented switcher.
 
 - Fetches active `.github/workflows/*.yml` definitions, parses `on.workflow_dispatch.inputs` (`string`, `boolean`, `choice`) in pure Kotlin, and renders them as Material 3 controls.
 - Inspects run jobs and per-step outcomes, opens GitHub logs directly, and cancels or reruns jobs with a PAT (`Actions: Read & write`).
-- Polls active runs every 20 seconds while open on the Actions tab, with optional `WorkManager` notifications (Foreground or 15-minute background checks plus chained 2-minute follow-ups while runs are active) and instant push via **Auto / Google FCM / UnifiedPush** through a Cloudflare Worker push relay.
+- Polls active runs every 20 seconds while open on the Actions tab, with optional `WorkManager` notifications (Foreground or 15-minute background checks plus chained 2-minute follow-ups while runs are active) and automatic instant push via **Google FCM** topics.
 
 ### Settings & Security
 
-- Stores the target `owner/repo` slug, theme and dynamic color preference, push service mode (`Auto`, `Google FCM`, `UnifiedPush`, `In-App`), workflow alert mode, and app update channel/alert mode.
-- Encrypts the GitHub PAT and optional Push Relay secret locally using Android Keystore AES-256-GCM (256-bit key with randomized IV and AAD) with `android:allowBackup="false"`.
+- Stores the target `owner/repo` slug, theme and dynamic color preference, push service mode (`Auto`, `Google FCM`, `In-App`), workflow alert mode, and app update channel/alert mode.
+- Encrypts the GitHub PAT locally using Android Keystore AES-256-GCM (256-bit key with randomized IV and AAD) with `android:allowBackup="false"`.
 - Enforces HTTPS-only requests in `BootkitHttp`, rejects URLs with userinfo credentials, caps response sizes, and strips `Authorization`, `Proxy-Authorization`, and `Cookie` headers on cross-origin redirects.
 - Cleans up `/data/adb/bootkit/tmp` (and empty parent staging directories) after every flash and clears picked document caches automatically.
 

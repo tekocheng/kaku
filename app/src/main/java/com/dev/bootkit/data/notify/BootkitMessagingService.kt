@@ -1,6 +1,5 @@
 package com.dev.bootkit.data.notify
 
-import com.dev.bootkit.data.storage.BootkitStore
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -19,13 +18,8 @@ class BootkitMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        val store = BootkitStore(applicationContext)
-        store.setFcmToken(token)
-        PushManager.notifyStatusChanged()
-        if (store.getPushRelayUrl().isNotBlank() && store.getPushRelaySecret().isNotBlank()) {
-            serviceScope.launch {
-                PushManager.syncRegistration(applicationContext)
-            }
+        serviceScope.launch {
+            PushManager.syncRegistration(applicationContext)
         }
     }
 

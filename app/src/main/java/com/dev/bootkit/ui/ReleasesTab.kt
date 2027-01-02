@@ -41,7 +41,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -437,17 +436,7 @@ fun ReleasesTab(
     }
 
     if (showFilterSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showFilterSheet = false },
-            containerColor = MaterialTheme.colorScheme.background,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+        KitModalSheet(onDismissRequest = { showFilterSheet = false }) {
                 Text(
                     "Filter by ROM source",
                     style = MaterialTheme.typography.titleMedium,
@@ -473,7 +462,6 @@ fun ReleasesTab(
                         }
                     }
                 }
-            }
         }
     }
 
@@ -632,7 +620,7 @@ private fun ReleaseCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReleaseDetailSheet(
     item: ReleaseViewItem,
@@ -653,17 +641,7 @@ private fun ReleaseDetailSheet(
         it.name.endsWith(".zip", ignoreCase = true) || it.name.endsWith(".img", ignoreCase = true)
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    KitModalSheet(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier.padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -822,7 +800,6 @@ private fun ReleaseDetailSheet(
                     }
                 }
             }
-        }
     }
 }
 

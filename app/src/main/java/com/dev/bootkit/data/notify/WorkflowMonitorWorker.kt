@@ -34,7 +34,7 @@ class WorkflowMonitorWorker(
         if (transitioned.isNotEmpty()) {
             WorkflowNotifier.notifyFinishedRuns(applicationContext, repo, transitioned)
         }
-        // Keep chaining 2-minute follow-ups while runs are active when push relay is not active.
+        // Keep chaining 2-minute follow-ups while runs are active when Google FCM is not active.
         val hasActive = runs.any {
             it.status == "queued" || it.status == "in_progress" || it.status == "waiting"
         }

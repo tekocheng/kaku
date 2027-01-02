@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -391,7 +390,7 @@ fun SlotsTab(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RawFlashSheet(
     isAbDevice: Boolean,
@@ -402,17 +401,7 @@ private fun RawFlashSheet(
     onPickImage: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+    KitModalSheet(onDismissRequest = onDismiss, spacedBy = 14.dp) {
             Text(
                 "Raw partition flash",
                 style = MaterialTheme.typography.titleMedium,
@@ -460,11 +449,10 @@ private fun RawFlashSheet(
                 onClick = onPickImage,
                 modifier = Modifier.fillMaxWidth(),
             )
-        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BackupsSheet(
     codename: String,
@@ -478,17 +466,7 @@ private fun BackupsSheet(
     var mode by remember { mutableStateOf(0) }
     val backupSelection = remember { mutableStateListOf("boot", "dtbo", "vbmeta") }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    KitModalSheet(onDismissRequest = onDismiss) {
             Text(
                 "Backups and restore",
                 style = MaterialTheme.typography.titleMedium,
@@ -593,11 +571,10 @@ private fun BackupsSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SlotDetailSheet(
     slots: SlotSnapshot,
@@ -607,17 +584,7 @@ private fun SlotDetailSheet(
     onDismiss: () -> Unit,
 ) {
     val sem = LocalBootkitSemanticColors.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    KitModalSheet(onDismissRequest = onDismiss) {
             Text(
                 "Partitions and slots",
                 style = MaterialTheme.typography.titleMedium,
@@ -718,6 +685,5 @@ private fun SlotDetailSheet(
                     }
                 }
             }
-        }
     }
 }

@@ -44,7 +44,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -489,7 +488,7 @@ private fun WorkflowCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RunDetailSheet(
     run: WorkflowRunSummary,
@@ -510,17 +509,7 @@ private fun RunDetailSheet(
     val (bg, fg, dot) = runStatusColors(run.status, run.conclusion)
     val outcomeLabel = formatRunOutcome(run.status, run.conclusion)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    KitModalSheet(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier.padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -646,7 +635,6 @@ private fun RunDetailSheet(
                     }
                 }
             }
-        }
     }
 }
 

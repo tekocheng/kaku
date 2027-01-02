@@ -34,11 +34,19 @@ object UpdateNotifier {
     fun notificationKey(channel: UpdateChannel, info: AppUpdateInfo): String =
         "${channel.name}:${info.tagName.ifBlank { info.latestVersion }}:${info.apkName}"
 
+    fun tagKey(channel: UpdateChannel, tag: String): String =
+        "${channel.name}:${tag.trim()}"
+
     fun shouldNotifyUpdate(
         channel: UpdateChannel,
         info: AppUpdateInfo,
         lastNotifiedKey: String,
-    ): Boolean = info.isUpdateAvailable && notificationKey(channel, info) != lastNotifiedKey
+    ): Boolean {
+        if (!info.isUpdateAvailable) return false
+        if (notificationKey(channel, info) == lastNotifiedKey) return false
+        val tag = info.tagName.ifBlank { info.latestVersion }
+        return tag.isBlank() || tagKey(channel, tag) != lastNotifiedKey
+    }
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return

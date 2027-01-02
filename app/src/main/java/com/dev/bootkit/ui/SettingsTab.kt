@@ -33,10 +33,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tonality
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -161,12 +158,11 @@ fun SettingsTab(
         KitPanel {
             val ps = state.pushStatus
             val pushBadgeLabel = when (ps.resolvedType) {
-                PushServiceType.GOOGLE_FCM -> if (ps.relayRegistered) "FCM" else "FCM setup"
-                PushServiceType.UNIFIED_PUSH -> if (ps.relayRegistered) "UnifiedPush" else "UP setup"
+                PushServiceType.GOOGLE_FCM -> if (ps.fcmActive) "FCM" else "FCM sync"
                 else -> "Polling"
             }
             val pushSubtitle = when {
-                ps.relayRegistered -> "${ps.selectedType.label} -> ${ps.resolvedType.label} (active)"
+                ps.fcmActive -> "${ps.selectedType.label} -> ${ps.resolvedType.label} (active)"
                 ps.selectedType == PushServiceType.AUTO -> "Auto -> ${ps.resolvedType.label}"
                 ps.selectedType != ps.resolvedType -> "${ps.selectedType.label} unavailable -> ${ps.resolvedType.label}"
                 else -> ps.resolvedType.label
@@ -182,8 +178,8 @@ fun SettingsTab(
                 trailing = {
                     KitTag(
                         label = pushBadgeLabel,
-                        containerColor = if (ps.relayRegistered) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (ps.relayRegistered) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        containerColor = if (ps.fcmActive) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (ps.fcmActive) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 },
             )
@@ -193,7 +189,7 @@ fun SettingsTab(
                 subtitle = when (state.workflowNotifyMode) {
                     NotifyMode.OFF -> "Disabled"
                     NotifyMode.FOREGROUND -> "While app is open"
-                    NotifyMode.ALWAYS -> "Foreground + 15m background poll"
+                    NotifyMode.ALWAYS -> if (ps.fcmActive) "Instant FCM + background fallback" else "Foreground + 15m background poll"
                 },
                 leadingIcon = Icons.Rounded.NotificationsNone,
                 onClick = { activeModal = SettingsModal.WORKFLOW_NOTIF },
@@ -219,7 +215,7 @@ fun SettingsTab(
                 subtitle = when (state.updateNotifyMode) {
                     NotifyMode.OFF -> "Disabled"
                     NotifyMode.FOREGROUND -> "Check on launch"
-                    NotifyMode.ALWAYS -> "Launch + 6h background check"
+                    NotifyMode.ALWAYS -> if (ps.fcmActive) "Instant FCM + 6h fallback check" else "Launch + 6h background check"
                 },
                 leadingIcon = Icons.Rounded.SystemUpdate,
                 onClick = { activeModal = SettingsModal.UPDATE_NOTIF },
@@ -416,9 +412,7 @@ fun SettingsTab(
                 status = state.pushStatus,
                 syncing = state.pushSyncing,
                 onSelectType = vm::setPushServiceType,
-                onSelectDistributor = vm::selectUnifiedPushDistributor,
-                onSaveAndSync = vm::savePushRelayConfig,
-                onClearSecret = vm::clearPushRelaySecret,
+                onSyncTopics = { vm.syncPushRegistration(silent = false) },
                 onTestPush = vm::sendTestPush,
                 onDismiss = { activeModal = SettingsModal.NONE },
             )
@@ -498,204 +492,142 @@ fun SettingsTab(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PushServiceSheet(
     status: PushStatusSnapshot,
     syncing: Boolean,
     onSelectType: (PushServiceType) -> Unit,
-    onSelectDistributor: (String) -> Unit,
-    onSaveAndSync: (relayUrl: String, relaySecret: String) -> Unit,
-    onClearSecret: () -> Unit,
+    onSyncTopics: () -> Unit,
     onTestPush: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sem = LocalBootkitSemanticColors.current
-    var urlDraft by remember(status.relayUrl) { mutableStateOf(status.relayUrl) }
-    var secretDraft by remember { mutableStateOf("") }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
+    KitModalSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    "Push service type",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    "Active transport: ${status.resolvedType.label}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            Text(
+                "Push service type",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                "Active transport: ${status.resolvedType.label}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
 
-            KitPanel(loading = syncing) {
-                PushServiceType.entries.forEachIndexed { idx, type ->
-                    if (idx > 0) KitDivider(insetStart = 50.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 56.dp)
-                            .clickable { onSelectType(type) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        RadioButton(
-                            selected = status.selectedType == type,
-                            onClick = { onSelectType(type) },
+        KitPanel(loading = syncing) {
+            PushServiceType.entries.forEachIndexed { idx, type ->
+                if (idx > 0) KitDivider(insetStart = 50.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 56.dp)
+                        .clickable { onSelectType(type) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    RadioButton(
+                        selected = status.selectedType == type,
+                        onClick = { onSelectType(type) },
+                    )
+                    Column(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
+                        Text(type.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            type.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Column(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
-                            Text(type.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text(
-                                type.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
             }
+        }
 
+        KitPanel {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "Device capabilities",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    KitTag(
+                        label = if (status.gmsAvailable) "GMS available" else "No GMS",
+                        containerColor = if (status.gmsAvailable) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (status.gmsAvailable) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    KitTag(
+                        label = if (status.firebaseConfigured) "Firebase ready" else "Firebase not bundled",
+                        containerColor = if (status.firebaseConfigured) sem.okContainer else sem.warningContainer,
+                        contentColor = if (status.firebaseConfigured) sem.onOkContainer else sem.onWarningContainer,
+                    )
+                }
+            }
+        }
+
+        if (status.lastError.isNotBlank() && status.selectedType != PushServiceType.IN_APP) {
+            KitNoticeBanner(
+                message = status.lastError,
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        }
+
+        if (status.resolvedType == PushServiceType.GOOGLE_FCM) {
             KitPanel {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        "Device capabilities",
+                        "Google FCM topics (automatic)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        KitTag(
-                            label = if (status.gmsAvailable) "GMS available" else "No GMS",
-                            containerColor = if (status.gmsAvailable) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = if (status.gmsAvailable) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        KitTag(
-                            label = if (status.firebaseConfigured) "Firebase ready" else "Firebase not bundled",
-                            containerColor = if (status.firebaseConfigured) sem.okContainer else sem.warningContainer,
-                            contentColor = if (status.firebaseConfigured) sem.onOkContainer else sem.onWarningContainer,
-                        )
-                        KitTag(
-                            label = if (status.unifiedPushDistributors.isNotEmpty()) {
-                                "UnifiedPush (${status.unifiedPushDistributors.size})"
-                            } else {
-                                "No UnifiedPush app"
-                            },
-                            containerColor = if (status.unifiedPushDistributors.isNotEmpty()) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = if (status.unifiedPushDistributors.isNotEmpty()) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (status.unifiedPushDistributors.isNotEmpty() &&
-                        (status.selectedType == PushServiceType.UNIFIED_PUSH || status.resolvedType == PushServiceType.UNIFIED_PUSH)
-                    ) {
-                        Text(
-                            "UnifiedPush distributor",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Text(
+                        "Zero-config instant alerts via FCM topic broadcast.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (status.subscribedTopics.isNotEmpty()) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            status.unifiedPushDistributors.forEach { pkg ->
-                                FilterChip(
-                                    selected = status.selectedUnifiedPushDistributor == pkg,
-                                    onClick = { onSelectDistributor(pkg) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    label = { Text(pkg, style = MaterialTheme.typography.labelSmall) },
+                            status.subscribedTopics.forEach { topic ->
+                                KitTag(
+                                    label = topic,
+                                    containerColor = sem.okContainer,
+                                    contentColor = sem.onOkContainer,
                                 )
                             }
                         }
                     }
-                    if (status.registeredTokenPreview.isNotBlank()) {
-                        Text(
-                            "Endpoint: ${status.registeredTokenPreview}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            if (status.selectedType != PushServiceType.IN_APP) {
-                if (status.lastError.isNotBlank()) {
-                    KitNoticeBanner(
-                        message = status.lastError,
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-                KitPanel {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(
-                            "Push relay (Cloudflare Worker)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
+                        KitPrimaryButton(
+                            text = if (syncing) "Syncing..." else if (status.fcmActive) "Re-sync topics" else "Activate FCM",
+                            enabled = !syncing,
+                            onClick = onSyncTopics,
                         )
-                        OutlinedTextField(
-                            value = urlDraft,
-                            onValueChange = { urlDraft = it },
-                            label = { Text("Relay URL") },
-                            placeholder = { Text("https://tekocheng-lab.<sub...>.workers.dev") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth(),
+                        KitTonalButton(
+                            text = "Test alert",
+                            enabled = !syncing && status.fcmActive,
+                            onClick = onTestPush,
                         )
-                        OutlinedTextField(
-                            value = secretDraft,
-                            onValueChange = { secretDraft = it },
-                            label = { Text(if (status.hasRelaySecret) "Relay secret (saved; enter to replace)" else "Relay secret") },
-                            placeholder = { Text("BOOTKIT_PUSH_SECRET") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            KitPrimaryButton(
-                                text = if (syncing) "Syncing..." else "Save & sync",
-                                enabled = !syncing && urlDraft.isNotBlank() && (secretDraft.isNotBlank() || status.hasRelaySecret),
-                                onClick = {
-                                    onSaveAndSync(urlDraft, secretDraft)
-                                    secretDraft = ""
-                                },
-                            )
-                            KitTonalButton(
-                                text = "Test push",
-                                enabled = !syncing && status.relayRegistered,
-                                onClick = onTestPush,
-                            )
-                            if (status.hasRelaySecret) {
-                                KitQuietButton(
-                                    text = "Clear secret",
-                                    color = MaterialTheme.colorScheme.error,
-                                    onClick = onClearSecret,
-                                )
-                            }
-                        }
                     }
                 }
             }

@@ -266,6 +266,7 @@ class BootkitCoreTest {
         val key = UpdateNotifier.notificationKey(UpdateChannel.CI, onCi)
         assertTrue(UpdateNotifier.shouldNotifyUpdate(UpdateChannel.CI, onCi, ""))
         assertFalse(UpdateNotifier.shouldNotifyUpdate(UpdateChannel.CI, onCi, key))
+        assertFalse(UpdateNotifier.shouldNotifyUpdate(UpdateChannel.CI, onCi, UpdateNotifier.tagKey(UpdateChannel.CI, onCi.tagName)))
 
         assertTrue(GitHubClient.isAllowedReleaseDownloadUrl("https://github.com/$repo/releases/download/v1.0.0/Bootkit-v1.0.0.apk", repo))
         assertFalse(GitHubClient.isAllowedReleaseDownloadUrl("https://github.com/$repo/releases/download/../evil/a.apk", repo))
@@ -531,45 +532,56 @@ class BootkitCoreTest {
 
     @Test
     fun pushManagerResolvesModesAndParsesPayloads() {
-        // Auto prefers FCM -> UnifiedPush -> In-App.
         assertEquals(
             PushServiceType.GOOGLE_FCM,
-            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = true, firebaseConfigured = true, distributors = listOf("io.heckel.ntfy")),
-        )
-        assertEquals(
-            PushServiceType.UNIFIED_PUSH,
-            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = true, firebaseConfigured = false, distributors = listOf("io.heckel.ntfy")),
+            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = true, firebaseConfigured = true),
         )
         assertEquals(
             PushServiceType.IN_APP,
-            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = false, firebaseConfigured = false, distributors = emptyList()),
-        )
-        // Explicit GOOGLE_FCM without Firebase config falls back safely to IN_APP.
-        assertEquals(
-            PushServiceType.IN_APP,
-            PushManager.resolveEffectiveService(PushServiceType.GOOGLE_FCM, gmsAvailable = true, firebaseConfigured = false, distributors = listOf("io.heckel.ntfy")),
+            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = true, firebaseConfigured = false),
         )
         assertEquals(
             PushServiceType.IN_APP,
-            PushManager.resolveEffectiveService(PushServiceType.IN_APP, gmsAvailable = true, firebaseConfigured = true, distributors = listOf("io.heckel.ntfy")),
+            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = false, firebaseConfigured = false),
+        )
+        assertEquals(
+            PushServiceType.IN_APP,
+            PushManager.resolveEffectiveService(PushServiceType.GOOGLE_FCM, gmsAvailable = true, firebaseConfigured = false),
+        )
+        assertEquals(
+            PushServiceType.IN_APP,
+            PushManager.resolveEffectiveService(PushServiceType.IN_APP, gmsAvailable = true, firebaseConfigured = true),
         )
 
-        val wfMsg = PushManager.parsePushPayloadJson(
-            """{"type":"workflow_run","repo":"tekocheng/kernel-builder","run_id":"53260332735","title":"Build: success","body":"Run #42 done","conclusion":"success","url":"https://github.com/tekocheng/kernel-builder/actions/runs/53260332735"}""",
+        val wfMsg = PushManager.parsePushPayloadMap(
+            mapOf(
+                "type" to "workflow_run",
+                "repo" to "tekocheng/kernel-builder",
+                "run_id" to "53260332735",
+                "title" to "Build: success",
+                "body" to "Run #42 done",
+                "conclusion" to "success",
+                "url" to "https://github.com/tekocheng/kernel-builder/actions/runs/53260332735",
+            ),
         )
         assertNotNull(wfMsg)
         assertEquals("workflow_run", wfMsg!!.type)
         assertEquals(53260332735L, wfMsg.runId)
         assertEquals("success", wfMsg.conclusion)
-        assertNull(PushManager.parsePushPayloadJson("""{"type":""}"""))
-        assertEquals("abcdef...654321", PushManager.maskEndpointOrToken("abcdef000000000000654321"))
-        assertEquals("https://ntfy.sh/...abc123", PushManager.maskEndpointOrToken("https://ntfy.sh/up_topic_abc123"))
+        assertNull(PushManager.parsePushPayloadMap(mapOf("type" to "")))
 
         assertFalse(PushManager.shouldDeliverPush("workflow_run", NotifyMode.OFF, NotifyMode.ALWAYS, "1.0.2", ""))
+        assertFalse(PushManager.shouldDeliverPush("workflow_run", NotifyMode.FOREGROUND, NotifyMode.ALWAYS, "1.0.2", ""))
         assertTrue(PushManager.shouldDeliverPush("workflow_run", NotifyMode.ALWAYS, NotifyMode.OFF, "1.0.2", ""))
         assertFalse(PushManager.shouldDeliverPush("app_update", NotifyMode.ALWAYS, NotifyMode.OFF, "1.0.2", "v1.0.3"))
+        assertFalse(PushManager.shouldDeliverPush("app_update", NotifyMode.ALWAYS, NotifyMode.FOREGROUND, "1.0.2", "v1.0.3"))
         assertFalse(PushManager.shouldDeliverPush("app_update", NotifyMode.OFF, NotifyMode.ALWAYS, "1.0.2", "v1.0.2"))
         assertTrue(PushManager.shouldDeliverPush("app_update", NotifyMode.OFF, NotifyMode.ALWAYS, "1.0.2", "v1.0.3"))
         assertTrue(PushManager.shouldDeliverPush("test", NotifyMode.OFF, NotifyMode.OFF, "1.0.2", ""))
+
+        assertEquals("bootkit_wf_tekocheng_kernel-builder", PushManager.fcmRepoTopic("tekocheng/kernel-builder"))
+        assertEquals("", PushManager.fcmRepoTopic("invalid"))
+        assertEquals(setOf("bootkit_app_stable"), PushManager.fcmAppTopics(UpdateChannel.STABLE))
+        assertEquals(setOf("bootkit_app_stable", "bootkit_app_ci"), PushManager.fcmAppTopics(UpdateChannel.CI))
     }
 }

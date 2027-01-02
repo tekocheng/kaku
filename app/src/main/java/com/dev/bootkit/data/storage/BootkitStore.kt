@@ -10,7 +10,6 @@ import com.dev.bootkit.data.model.PushServiceType
 import com.dev.bootkit.data.model.ThemePreference
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.model.WorkflowRunSummary
-import com.dev.bootkit.data.network.BootkitHttp
 import com.dev.bootkit.data.network.GitHubClient
 import com.dev.bootkit.data.notify.WorkflowNotifier
 import com.dev.bootkit.data.parser.ReleaseParser
@@ -18,7 +17,6 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import java.security.InvalidKeyException
 import java.security.KeyStore
-import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -104,70 +102,23 @@ class BootkitStore(context: Context) {
         prefs.edit().putString(KEY_PUSH_SERVICE_TYPE, type.name).apply()
     }
 
-    fun getOrCreatePushDeviceId(): String {
-        val existing = prefs.getString(KEY_PUSH_DEVICE_ID, "").orEmpty().trim()
-        if (existing.length in 16..64) return existing
-        val bytes = ByteArray(16)
-        SecureRandom().nextBytes(bytes)
-        val created = bytes.joinToString("") { "%02x".format(it) }
-        prefs.edit().putString(KEY_PUSH_DEVICE_ID, created).apply()
-        return created
+    fun getSubscribedFcmTopics(): Set<String> =
+        prefs.getStringSet(KEY_FCM_TOPICS, emptySet())?.toSet().orEmpty()
+
+    fun setSubscribedFcmTopics(topics: Set<String>) {
+        prefs.edit().putStringSet(KEY_FCM_TOPICS, topics.toSet()).apply()
     }
 
-    fun getPushRelayUrl(): String =
-        prefs.getString(KEY_PUSH_RELAY_URL, "").orEmpty().trim().trimEnd('/')
+    fun isFcmTopicsSynced(): Boolean = prefs.getBoolean(KEY_FCM_TOPICS_SYNCED, false)
 
-    fun setPushRelayUrl(raw: String): Boolean {
-        val clean = raw.trim().trimEnd('/')
-        if (clean.isEmpty()) {
-            prefs.edit().remove(KEY_PUSH_RELAY_URL).putBoolean(KEY_PUSH_RELAY_REGISTERED, false).apply()
-            return true
-        }
-        val parsed = runCatching { BootkitHttp.parseHttpsUri(clean) }.getOrNull() ?: return false
-        if (parsed.host.isNullOrBlank()) return false
-        prefs.edit().putString(KEY_PUSH_RELAY_URL, clean).putBoolean(KEY_PUSH_RELAY_REGISTERED, false).apply()
-        return true
-    }
-
-    fun getUnifiedPushDistributor(): String =
-        prefs.getString(KEY_UP_DISTRIBUTOR, "").orEmpty().trim()
-
-    fun setUnifiedPushDistributor(pkg: String) {
-        prefs.edit().putString(KEY_UP_DISTRIBUTOR, pkg.trim()).apply()
-    }
-
-    fun getUnifiedPushEndpoint(): String =
-        prefs.getString(KEY_UP_ENDPOINT, "").orEmpty().trim()
-
-    fun setUnifiedPushEndpoint(endpoint: String) {
-        prefs.edit().putString(KEY_UP_ENDPOINT, endpoint.trim()).apply()
-    }
-
-    fun getFcmToken(): String =
-        prefs.getString(KEY_FCM_TOKEN, "").orEmpty().trim()
-
-    fun setFcmToken(token: String) {
-        prefs.edit().putString(KEY_FCM_TOKEN, token.trim()).apply()
-    }
-
-    fun isPushRelayRegistered(): Boolean = prefs.getBoolean(KEY_PUSH_RELAY_REGISTERED, false)
-
-    fun setPushRelayRegistered(registered: Boolean) {
-        prefs.edit().putBoolean(KEY_PUSH_RELAY_REGISTERED, registered).apply()
+    fun setFcmTopicsSynced(synced: Boolean) {
+        prefs.edit().putBoolean(KEY_FCM_TOPICS_SYNCED, synced).apply()
     }
 
     fun getLastPushError(): String = prefs.getString(KEY_PUSH_LAST_ERROR, "").orEmpty()
 
     fun setLastPushError(msg: String) {
         prefs.edit().putString(KEY_PUSH_LAST_ERROR, msg.trim().take(240)).apply()
-    }
-
-    fun getPushRelaySecret(): String = readVaultSecret(KEY_PUSH_RELAY_SECRET)
-
-    fun setPushRelaySecret(secret: String): Boolean {
-        val ok = writeVaultSecret(KEY_PUSH_RELAY_SECRET, secret.trim())
-        if (ok) prefs.edit().putBoolean(KEY_PUSH_RELAY_REGISTERED, false).apply()
-        return ok
     }
 
     @SuppressLint("ApplySharedPref")
@@ -291,14 +242,9 @@ class BootkitStore(context: Context) {
         private const val KEY_UPDATE_NOTIFY_MODE = "update_notify_mode"
         private const val KEY_LAST_NOTIFIED_UPDATE = "last_notified_update"
         private const val KEY_PUSH_SERVICE_TYPE = "push_service_type"
-        private const val KEY_PUSH_DEVICE_ID = "push_device_id"
-        private const val KEY_PUSH_RELAY_URL = "push_relay_url"
-        private const val KEY_PUSH_RELAY_REGISTERED = "push_relay_registered"
         private const val KEY_PUSH_LAST_ERROR = "push_last_error"
-        private const val KEY_UP_DISTRIBUTOR = "up_distributor"
-        private const val KEY_UP_ENDPOINT = "up_endpoint"
-        private const val KEY_FCM_TOKEN = "fcm_token"
+        private const val KEY_FCM_TOPICS = "fcm_topics"
+        private const val KEY_FCM_TOPICS_SYNCED = "fcm_topics_synced"
         private const val KEY_GITHUB_PAT = "github_pat"
-        private const val KEY_PUSH_RELAY_SECRET = "push_relay_secret"
     }
 }

@@ -24,10 +24,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +50,6 @@ import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.parser.ReleaseParser
 import com.dev.bootkit.ui.theme.LocalBootkitSemanticColors
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun UpdatesSheet(
     state: BootkitUiState,
@@ -64,17 +61,7 @@ internal fun UpdatesSheet(
     LaunchedEffect(state.updateChannel) {
         if (state.updateInfo == null && !state.updateChecking) vm.checkAppUpdate()
     }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    KitModalSheet(onDismissRequest = onDismiss) {
             Column(
                 modifier = Modifier.padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -244,11 +231,9 @@ internal fun UpdatesSheet(
                     },
                 )
             }
-        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChangelogSheet(
     state: BootkitUiState,
@@ -258,17 +243,7 @@ internal fun ChangelogSheet(
     val context = LocalContext.current
     val sem = LocalBootkitSemanticColors.current
     LaunchedEffect(Unit) { vm.loadAppChangelog() }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    KitModalSheet(onDismissRequest = onDismiss) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -422,26 +397,15 @@ internal fun ChangelogSheet(
                     }
                 }
             }
-        }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RebootSheet(
     onDismiss: () -> Unit,
     onSelect: (RebootTarget) -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    KitModalSheet(onDismissRequest = onDismiss, scrollable = false) {
             Text(
                 "Reboot device",
                 style = MaterialTheme.typography.titleMedium,
@@ -465,7 +429,6 @@ internal fun RebootSheet(
                     )
                 }
             }
-        }
     }
 }
 

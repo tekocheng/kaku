@@ -180,6 +180,9 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     private var lastActionsSyncMs: Long = 0L
     private var lastUpdateCheckMs: Long = 0L
     private var lastChangelogSyncMs: Long = 0L
+    private var pushSyncJob: Job? = null
+    private var pushSyncPending: Boolean = false
+    private var pushSyncAnnounce: Boolean = false
 
     private val _uiState = MutableStateFlow(
         BootkitUiState(
@@ -201,6 +204,11 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         UpdateMonitorWorker.syncSchedule(app, _uiState.value.updateNotifyMode)
         viewModelScope.launch {
             PushManager.statusChanged.collect { refreshPushStatus() }
+        }
+        if (_uiState.value.pushStatus.resolvedType == PushServiceType.GOOGLE_FCM &&
+            !_uiState.value.pushStatus.fcmActive
+        ) {
+            syncPushRegistration(silent = true)
         }
         refreshDevice()
         if (_uiState.value.updateNotifyMode != NotifyMode.OFF) {
@@ -992,11 +1000,8 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 runsError = null,
             )
         }
-        if (store.isPushRelayRegistered()) {
-            viewModelScope.launch {
-                PushManager.syncRegistration(app)
-                refreshPushStatus()
-            }
+        if (store.isFcmTopicsSynced() || _uiState.value.pushStatus.resolvedType == PushServiceType.GOOGLE_FCM) {
+            syncPushRegistration(silent = true)
         }
         postNotice("Repository saved: $clean")
     }
@@ -1039,11 +1044,8 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         updateCheckJob?.cancel()
         updateCheckJob = null
         _uiState.update { it.copy(updateChannel = channel, updateChecking = false, updateInfo = null, updateError = null) }
-        if (store.isPushRelayRegistered()) {
-            viewModelScope.launch {
-                PushManager.syncRegistration(app)
-                refreshPushStatus()
-            }
+        if (store.isFcmTopicsSynced() || _uiState.value.pushStatus.resolvedType == PushServiceType.GOOGLE_FCM) {
+            syncPushRegistration(silent = true)
         }
         postNotice("Update channel: ${channel.label}.")
     }
@@ -1053,69 +1055,35 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setPushServiceType(type: PushServiceType) {
-        val prevDist = store.getUnifiedPushDistributor()
         store.setPushServiceType(type)
         store.setLastPushError("")
-        val next = PushManager.inspectStatus(app)
-        _uiState.update { it.copy(pushStatus = next) }
-        if (next.resolvedType == PushServiceType.UNIFIED_PUSH && next.selectedUnifiedPushDistributor.isNotBlank() &&
-            store.getUnifiedPushEndpoint().isBlank()
-        ) {
-            PushManager.requestUnifiedPushRegister(app, next.selectedUnifiedPushDistributor)
-        } else if (next.resolvedType == PushServiceType.IN_APP && prevDist.isNotBlank() && store.getUnifiedPushEndpoint().isNotBlank()) {
-            PushManager.requestUnifiedPushUnregister(app, prevDist)
-        }
+        _uiState.update { it.copy(pushStatus = PushManager.inspectStatus(app)) }
         syncPushRegistration(silent = true)
     }
 
-    fun selectUnifiedPushDistributor(pkg: String) {
-        val prev = store.getUnifiedPushDistributor()
-        if (prev.isNotBlank() && prev != pkg) {
-            PushManager.requestUnifiedPushUnregister(app, prev)
-        }
-        store.setUnifiedPushEndpoint("")
-        store.setPushRelayRegistered(false)
-        PushManager.requestUnifiedPushRegister(app, pkg)
-        refreshPushStatus()
-        postNotice("Requested UnifiedPush registration from $pkg.")
-    }
-
-    fun savePushRelayConfig(rawUrl: String, rawSecret: String) {
-        if (!store.setPushRelayUrl(rawUrl)) {
-            postNotice("Relay URL must be a valid https:// URL.")
-            return
-        }
-        if (rawSecret.isNotBlank() && !store.setPushRelaySecret(rawSecret)) {
-            postNotice("Could not save push relay secret in Android Keystore.")
-            return
-        }
-        refreshPushStatus()
-        syncPushRegistration(silent = false)
-    }
-
-    fun clearPushRelaySecret() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(pushSyncing = true) }
-            PushManager.unregisterAndClearRelaySecret(app)
-            _uiState.update { it.copy(pushSyncing = false, pushStatus = PushManager.inspectStatus(app)) }
-            postNotice("Unregistered device and cleared push relay secret.")
-        }
-    }
-
     fun syncPushRegistration(silent: Boolean = false) {
-        if (_uiState.value.pushSyncing) return
-        viewModelScope.launch {
+        if (!silent) pushSyncAnnounce = true
+        if (pushSyncJob?.isActive == true) {
+            pushSyncPending = true
+            return
+        }
+        pushSyncJob = viewModelScope.launch {
             _uiState.update { it.copy(pushSyncing = true) }
-            val result = PushManager.syncRegistration(app)
-            _uiState.update {
-                it.copy(
-                    pushSyncing = false,
-                    pushStatus = PushManager.inspectStatus(app),
-                )
-            }
-            if (!silent) {
-                result.onSuccess { postNotice(it) }
-                    .onFailure { postNotice(it.message ?: "Push sync failed.") }
+            try {
+                var lastResult: Result<String>
+                do {
+                    pushSyncPending = false
+                    lastResult = PushManager.syncRegistration(app)
+                    _uiState.update { it.copy(pushStatus = PushManager.inspectStatus(app)) }
+                } while (pushSyncPending)
+                if (pushSyncAnnounce) {
+                    pushSyncAnnounce = false
+                    lastResult.onSuccess { postNotice(it) }
+                        .onFailure { postNotice(it.message ?: "Push sync failed.") }
+                }
+            } finally {
+                pushSyncAnnounce = false
+                _uiState.update { it.copy(pushSyncing = false, pushStatus = PushManager.inspectStatus(app)) }
             }
         }
     }

@@ -3,9 +3,7 @@ package com.dev.bootkit.data.notify
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.dev.bootkit.BuildConfig
@@ -14,8 +12,8 @@ import com.dev.bootkit.R
 import com.dev.bootkit.data.model.NotifyMode
 import com.dev.bootkit.data.model.PushServiceType
 import com.dev.bootkit.data.model.PushStatusSnapshot
+import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.model.WorkflowRunSummary
-import com.dev.bootkit.data.network.BootkitHttp
 import com.dev.bootkit.data.parser.ReleaseParser
 import com.dev.bootkit.data.storage.BootkitStore
 import com.google.android.gms.common.ConnectionResult
@@ -27,12 +25,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import java.io.IOException
 import kotlin.coroutines.resume
 
@@ -49,16 +44,8 @@ data class IncomingPushMessage(
 )
 
 object PushManager {
-    const val ACTION_UP_REGISTER = "org.unifiedpush.android.distributor.REGISTER"
-    const val ACTION_UP_UNREGISTER = "org.unifiedpush.android.distributor.UNREGISTER"
-    const val ACTION_UP_NEW_ENDPOINT = "org.unifiedpush.android.connector.NEW_ENDPOINT"
-    const val ACTION_UP_UNREGISTERED = "org.unifiedpush.android.connector.UNREGISTERED"
-    const val ACTION_UP_REGISTRATION_FAILED = "org.unifiedpush.android.connector.REGISTRATION_FAILED"
-    const val ACTION_UP_MESSAGE = "org.unifiedpush.android.connector.MESSAGE"
-
-    private const val HEADER_PUSH_SECRET = "X-Bootkit-Push-Secret"
-    private const val MAX_RELAY_RESPONSE_BYTES = 64L * 1024L
     private const val TEST_NOTIFICATION_ID = 4209
+    private val syncMutex = Mutex()
 
     private val _statusChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val statusChanged: SharedFlow<Unit> = _statusChanged.asSharedFlow()
@@ -75,37 +62,13 @@ object PushManager {
         FirebaseApp.getApps(context).isNotEmpty()
     }.getOrDefault(false)
 
-    @Suppress("DEPRECATION")
-    fun discoverUnifiedPushDistributors(context: Context): List<String> = runCatching {
-        val intent = Intent(ACTION_UP_REGISTER)
-        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.packageManager.queryBroadcastReceivers(
-                intent,
-                PackageManager.ResolveInfoFlags.of(0L),
-            )
-        } else {
-            context.packageManager.queryBroadcastReceivers(intent, 0)
-        }
-        resolved.mapNotNull { it.activityInfo?.packageName?.takeIf(String::isNotBlank) }
-            .distinct()
-            .sorted()
-    }.getOrDefault(emptyList())
-
     fun resolveEffectiveService(
         preferred: PushServiceType,
         gmsAvailable: Boolean,
         firebaseConfigured: Boolean,
-        distributors: List<String>,
     ): PushServiceType = when (preferred) {
-        PushServiceType.AUTO -> when {
-            gmsAvailable && firebaseConfigured -> PushServiceType.GOOGLE_FCM
-            distributors.isNotEmpty() -> PushServiceType.UNIFIED_PUSH
-            else -> PushServiceType.IN_APP
-        }
-        PushServiceType.GOOGLE_FCM ->
+        PushServiceType.AUTO, PushServiceType.GOOGLE_FCM ->
             if (gmsAvailable && firebaseConfigured) PushServiceType.GOOGLE_FCM else PushServiceType.IN_APP
-        PushServiceType.UNIFIED_PUSH ->
-            if (distributors.isNotEmpty()) PushServiceType.UNIFIED_PUSH else PushServiceType.IN_APP
         PushServiceType.IN_APP -> PushServiceType.IN_APP
     }
 
@@ -114,225 +77,108 @@ object PushManager {
         val preferred = store.getPushServiceType()
         val gms = isGmsAvailable(context)
         val fb = isFirebaseConfigured(context)
-        val distributors = discoverUnifiedPushDistributors(context)
-        val resolved = resolveEffectiveService(preferred, gms, fb, distributors)
-        val savedDist = store.getUnifiedPushDistributor().takeIf { it in distributors }
-            ?: distributors.firstOrNull().orEmpty()
-        val tokenOrEndpoint = when (resolved) {
-            PushServiceType.GOOGLE_FCM -> store.getFcmToken()
-            PushServiceType.UNIFIED_PUSH -> store.getUnifiedPushEndpoint()
-            else -> ""
-        }
+        val resolved = resolveEffectiveService(preferred, gms, fb)
+        val subscribedTopics = store.getSubscribedFcmTopics().sorted()
+        val active = resolved == PushServiceType.GOOGLE_FCM &&
+            store.isFcmTopicsSynced() &&
+            subscribedTopics.isNotEmpty()
         return PushStatusSnapshot(
             selectedType = preferred,
             resolvedType = resolved,
             gmsAvailable = gms,
             firebaseConfigured = fb,
-            unifiedPushDistributors = distributors,
-            selectedUnifiedPushDistributor = savedDist,
-            relayUrl = store.getPushRelayUrl(),
-            hasRelaySecret = store.getPushRelaySecret().isNotBlank(),
-            registeredTokenPreview = maskEndpointOrToken(tokenOrEndpoint),
-            relayRegistered = store.isPushRelayRegistered() && resolved != PushServiceType.IN_APP && tokenOrEndpoint.isNotBlank(),
+            subscribedTopics = subscribedTopics,
+            fcmActive = active,
             lastError = store.getLastPushError(),
         )
     }
 
-    fun isPushActive(context: Context): Boolean = inspectStatus(context).relayRegistered
+    fun isPushActive(context: Context): Boolean = inspectStatus(context).fcmActive
 
-    fun maskEndpointOrToken(raw: String): String {
-        val clean = raw.trim()
-        if (clean.isEmpty()) return ""
-        if (clean.startsWith("https://")) {
-            val host = runCatching { java.net.URI(clean).host.orEmpty() }.getOrDefault("")
-            return if (host.isNotBlank()) "https://$host/...${clean.takeLast(6)}" else "...${clean.takeLast(8)}"
-        }
-        return if (clean.length <= 14) clean else "${clean.take(6)}...${clean.takeLast(6)}"
+    fun fcmRepoTopic(repo: String): String {
+        val clean = repo.trim().lowercase()
+        if (clean.isEmpty() || !clean.contains('/')) return ""
+        return "bootkit_wf_${clean.replace(Regex("[^a-z0-9._-]+"), "_")}"
     }
 
-    fun requestUnifiedPushRegister(context: Context, distributorPackage: String) {
-        val store = BootkitStore(context)
-        val deviceId = store.getOrCreatePushDeviceId()
-        store.setUnifiedPushDistributor(distributorPackage)
-        val pi = PendingIntent.getBroadcast(
-            context.applicationContext,
-            0,
-            Intent(context.applicationContext, UnifiedPushReceiver::class.java),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val intent = Intent(ACTION_UP_REGISTER).apply {
-            setPackage(distributorPackage)
-            putExtra("token", deviceId)
-            putExtra("application", context.packageName)
-            putExtra("pi", pi)
-        }
-        context.sendBroadcast(intent)
+    fun fcmAppTopics(channel: UpdateChannel): Set<String> = when (channel) {
+        UpdateChannel.STABLE -> setOf("bootkit_app_stable")
+        UpdateChannel.CI -> setOf("bootkit_app_stable", "bootkit_app_ci")
     }
 
-    fun requestUnifiedPushUnregister(context: Context, distributorPackage: String) {
-        if (distributorPackage.isBlank()) return
-        val store = BootkitStore(context)
-        val deviceId = store.getOrCreatePushDeviceId()
-        val intent = Intent(ACTION_UP_UNREGISTER).apply {
-            setPackage(distributorPackage)
-            putExtra("token", deviceId)
-        }
-        context.sendBroadcast(intent)
-    }
-
-    suspend fun fetchFcmToken(context: Context): String? {
-        if (!isGmsAvailable(context) || !isFirebaseConfigured(context)) return null
-        return suspendCancellableCoroutine { cont ->
+    private suspend fun updateFcmTopicSubscription(topic: String, subscribe: Boolean): Boolean =
+        suspendCancellableCoroutine { cont ->
             runCatching {
-                FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                    if (!cont.isActive) return@addOnCompleteListener
-                    if (task.isSuccessful) cont.resume(task.result) else cont.resume(null)
+                val fm = FirebaseMessaging.getInstance()
+                val task = if (subscribe) fm.subscribeToTopic(topic) else fm.unsubscribeFromTopic(topic)
+                task.addOnCompleteListener { done ->
+                    if (cont.isActive) cont.resume(done.isSuccessful)
                 }
             }.onFailure {
-                if (cont.isActive) cont.resume(null)
+                if (cont.isActive) cont.resume(false)
             }
         }
+
+    private suspend fun clearFcmTopics(context: Context, store: BootkitStore) {
+        val existing = store.getSubscribedFcmTopics()
+        if (existing.isNotEmpty() && isGmsAvailable(context) && isFirebaseConfigured(context)) {
+            existing.forEach { topic -> updateFcmTopicSubscription(topic, subscribe = false) }
+        }
+        store.setSubscribedFcmTopics(emptySet())
+        store.setFcmTopicsSynced(false)
     }
 
     suspend fun syncRegistration(context: Context): Result<String> = withContext(Dispatchers.IO) {
-        val store = BootkitStore(context)
-        val status = inspectStatus(context)
-        if (status.resolvedType == PushServiceType.IN_APP) {
-            unregisterFromRelay(store)
-            store.setPushRelayRegistered(false)
-            store.setLastPushError("")
-            return@withContext Result.success("Using In-App polling (no push relay needed).")
-        }
-
-        val relayUrl = store.getPushRelayUrl()
-        val relaySecret = store.getPushRelaySecret()
-        if (relayUrl.isBlank() || relaySecret.isBlank()) {
-            store.setPushRelayRegistered(false)
-            val msg = "Set Push Relay URL and Secret to activate ${status.resolvedType.label}."
-            store.setLastPushError(msg)
-            return@withContext Result.failure(IOException(msg))
-        }
-
-        val (provider, tokenOrEndpoint) = when (status.resolvedType) {
-            PushServiceType.GOOGLE_FCM -> {
-                val tok = fetchFcmToken(context)?.takeIf(String::isNotBlank) ?: store.getFcmToken()
-                if (tok.isBlank()) {
-                    val msg = "Could not obtain FCM token from Play Services."
-                    store.setLastPushError(msg)
-                    return@withContext Result.failure(IOException(msg))
-                }
-                store.setFcmToken(tok)
-                "fcm" to tok
+        syncMutex.withLock {
+            val store = BootkitStore(context)
+            val status = inspectStatus(context)
+            if (status.resolvedType != PushServiceType.GOOGLE_FCM) {
+                clearFcmTopics(context, store)
+                store.setLastPushError("")
+                notifyStatusChanged()
+                return@withLock Result.success("Using In-App polling (no push server needed).")
             }
-            PushServiceType.UNIFIED_PUSH -> {
-                val ep = store.getUnifiedPushEndpoint()
-                if (ep.isBlank()) {
-                    val dist = status.selectedUnifiedPushDistributor
-                    if (dist.isNotBlank()) requestUnifiedPushRegister(context, dist)
-                    store.setLastPushError("")
-                    notifyStatusChanged()
-                    return@withContext Result.success(
-                        "Requested UnifiedPush endpoint from ${dist.ifBlank { "distributor" }}.",
-                    )
-                }
-                "unifiedpush" to ep
-            }
-            else -> return@withContext Result.success("Using In-App polling.")
-        }
 
-        runCatching {
-            val payload = buildJsonObject {
-                put("device_id", store.getOrCreatePushDeviceId())
-                put("provider", provider)
-                put("token", tokenOrEndpoint)
-                put("repo", store.getTargetRepo())
-                put("app_channel", store.getUpdateChannel().name)
-            }.toString()
-            BootkitHttp.execute(
-                url = "$relayUrl/api/push/register",
-                method = "POST",
-                headers = mapOf(HEADER_PUSH_SECRET to relaySecret),
-                jsonBody = payload,
-                connectTimeoutMs = 15_000,
-                readTimeoutMs = 30_000,
-            ).use { resp ->
-                val text = BootkitHttp.readBoundedString(resp, MAX_RELAY_RESPONSE_BYTES, "Push relay response")
-                if (!resp.isSuccessful) {
-                    throw IOException(extractRelayError(resp.code, text))
-                }
+            val desired = buildSet {
+                fcmRepoTopic(store.getTargetRepo()).takeIf(String::isNotBlank)?.let(::add)
+                addAll(fcmAppTopics(store.getUpdateChannel()))
             }
-            store.setPushRelayRegistered(true)
+            val failed = mutableListOf<String>()
+            desired.forEach { topic ->
+                if (!updateFcmTopicSubscription(topic, subscribe = true)) failed += topic
+            }
+            if (failed.isNotEmpty()) {
+                store.setFcmTopicsSynced(false)
+                val msg = "Could not subscribe to FCM topic(s): ${failed.joinToString(", ")}."
+                store.setLastPushError(msg)
+                notifyStatusChanged()
+                return@withLock Result.failure(IOException(msg))
+            }
+            val stale = store.getSubscribedFcmTopics() - desired
+            stale.forEach { topic -> updateFcmTopicSubscription(topic, subscribe = false) }
+            store.setSubscribedFcmTopics(desired)
+            store.setFcmTopicsSynced(true)
             store.setLastPushError("")
             notifyStatusChanged()
-            "Registered ${status.resolvedType.label} with push relay."
-        }.onFailure { err ->
-            store.setPushRelayRegistered(false)
-            store.setLastPushError(err.message ?: "Push relay registration failed.")
-            notifyStatusChanged()
+            Result.success("Subscribed to ${desired.size} Google FCM topic(s).")
         }
-    }
-
-    suspend fun unregisterAndClearRelaySecret(context: Context) = withContext(Dispatchers.IO) {
-        val store = BootkitStore(context)
-        unregisterFromRelay(store)
-        store.setPushRelaySecret("")
-        store.setPushRelayRegistered(false)
-        store.setLastPushError("")
-        notifyStatusChanged()
     }
 
     suspend fun sendTestPush(context: Context): Result<String> = withContext(Dispatchers.IO) {
         val store = BootkitStore(context)
-        val relayUrl = store.getPushRelayUrl()
-        val relaySecret = store.getPushRelaySecret()
-        if (relayUrl.isBlank() || relaySecret.isBlank()) {
-            return@withContext Result.failure(IOException("Configure Push Relay URL and Secret first."))
+        val status = inspectStatus(context)
+        if (!status.fcmActive) {
+            return@withContext Result.failure(IOException("Activate Google FCM topics first."))
         }
-        runCatching {
-            val payload = buildJsonObject {
-                put("device_id", store.getOrCreatePushDeviceId())
-            }.toString()
-            BootkitHttp.execute(
-                url = "$relayUrl/api/push/test",
-                method = "POST",
-                headers = mapOf(HEADER_PUSH_SECRET to relaySecret),
-                jsonBody = payload,
-                connectTimeoutMs = 15_000,
-                readTimeoutMs = 30_000,
-            ).use { resp ->
-                val text = BootkitHttp.readBoundedString(resp, MAX_RELAY_RESPONSE_BYTES, "Push relay test response")
-                if (!resp.isSuccessful) {
-                    throw IOException(extractRelayError(resp.code, text))
-                }
-            }
-            "Test push requested from relay."
-        }
-    }
-
-    private fun unregisterFromRelay(store: BootkitStore) {
-        val relayUrl = store.getPushRelayUrl()
-        val relaySecret = store.getPushRelaySecret()
-        if (relayUrl.isBlank() || relaySecret.isBlank()) return
-        runCatching {
-            val payload = buildJsonObject {
-                put("device_id", store.getOrCreatePushDeviceId())
-            }.toString()
-            BootkitHttp.execute(
-                url = "$relayUrl/api/push/unregister",
-                method = "POST",
-                headers = mapOf(HEADER_PUSH_SECRET to relaySecret),
-                jsonBody = payload,
-                connectTimeoutMs = 10_000,
-                readTimeoutMs = 15_000,
-            ).use { }
-        }
-    }
-
-    fun parsePushPayloadJson(rawJson: String): IncomingPushMessage? {
-        val obj = runCatching { ReleaseParser.json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull()
-            ?: return null
-        val map = obj.entries.associate { (k, v) -> k to (v.jsonPrimitive.contentOrNull.orEmpty()) }
-        return parsePushPayloadMap(map)
+        dispatchIncomingPush(
+            context,
+            IncomingPushMessage(
+                type = "test",
+                title = "Bootkit Google FCM active",
+                body = "Subscribed to ${status.subscribedTopics.size} topic(s) for ${store.getTargetRepo()}.",
+            ),
+        )
+        Result.success("Posted test notification (FCM topics active).")
     }
 
     fun parsePushPayloadMap(data: Map<String, String>): IncomingPushMessage? {
@@ -353,11 +199,6 @@ object PushManager {
         )
     }
 
-    fun handleIncomingPushJson(context: Context, rawJson: String) {
-        val msg = parsePushPayloadJson(rawJson) ?: return
-        dispatchIncomingPush(context, msg)
-    }
-
     fun handleIncomingPushMap(context: Context, data: Map<String, String>) {
         val msg = parsePushPayloadMap(data) ?: return
         dispatchIncomingPush(context, msg)
@@ -370,8 +211,8 @@ object PushManager {
         currentVersion: String,
         tag: String,
     ): Boolean = when (type) {
-        "workflow_run" -> workflowNotifyMode != NotifyMode.OFF
-        "app_update" -> updateNotifyMode != NotifyMode.OFF &&
+        "workflow_run" -> workflowNotifyMode == NotifyMode.ALWAYS
+        "app_update" -> updateNotifyMode == NotifyMode.ALWAYS &&
             (tag.isBlank() || ReleaseParser.compareSemver(currentVersion, tag) < 0)
         "test" -> true
         else -> false
@@ -422,6 +263,9 @@ object PushManager {
                 )
             }
             "app_update" -> {
+                if (msg.tag.isNotBlank()) {
+                    store.setLastNotifiedUpdateKey(UpdateNotifier.tagKey(store.getUpdateChannel(), msg.tag))
+                }
                 UpdateNotifier.ensureChannel(context)
                 postPushNotification(
                     context = context,
@@ -498,12 +342,5 @@ object PushManager {
         } catch (_: SecurityException) {
             // Ignored if POST_NOTIFICATIONS was revoked between check and notify.
         }
-    }
-
-    private fun extractRelayError(code: Int, rawBody: String): String {
-        val msg = runCatching {
-            (ReleaseParser.json.parseToJsonElement(rawBody) as? JsonObject)?.get("error")?.jsonPrimitive?.contentOrNull
-        }.getOrNull().orEmpty().trim()
-        return if (msg.isNotBlank()) "Relay HTTP $code: $msg" else "Relay HTTP $code"
     }
 }
