@@ -275,3 +275,13 @@ data class AppUpdateInfo(
     val tagName: String = "",
     val isPrerelease: Boolean = false,
 )
+
+data class AppChangelogEntry(
+    val tagName: String,
+    val version: String,
+    val title: String,
+    val publishedDate: String,
+    val isPrerelease: Boolean,
+    val notes: String,
+    val releaseUrl: String,
+)

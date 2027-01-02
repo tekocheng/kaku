@@ -33,7 +33,7 @@ Bootkit is a standalone Kotlin and Jetpack Compose Material 3 app split out from
 
 ## Workspaces
 
-Bootkit organizes its four tabs inside a swipeable `HorizontalPager` synced with a floating capsule bottom dock.
+Bootkit organizes its four tabs inside a swipeable `HorizontalPager` synced with a floating capsule bottom dock, with pull-to-refresh on Flash, Releases, and Actions plus stale-cooldown auto-refresh when returning to the app or switching tabs.
 
 ### Flash (Slots, Flasher, Backups)
 
@@ -75,6 +75,7 @@ Splits recent workflow runs and repository workflows into a segmented switcher.
 Bootkit checks [`tekocheng/bootkit`](https://github.com/tekocheng/bootkit/releases) GitHub Releases over HTTPS on either the **Stable** or **CI** channel, manually or via optional launch / 6-hour `WorkManager` alerts.
 
 - Restricts APK and checksum downloads to `https://github.com/tekocheng/bootkit/releases/download/` with path-traversal checks.
+- Displays release notes directly inside the App Updates sheet and full version history under **Settings > Changelog**.
 - Requires a matching 64-char SHA-256 entry from `SHA256SUMS.txt` (or `<apk>.sha256`) and verifies the downloaded APK before launching the Android package installer via `FileProvider`.
 - Compatible with [Obtainium](https://github.com/ImranR98/Obtainium) tracking `https://github.com/tekocheng/bootkit`.
 

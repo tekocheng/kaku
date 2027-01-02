@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -309,98 +310,115 @@ fun ReleasesTab(
             }
         }
 
-        // Overlay progress on divider so the list below never relayouts while sliding.
-        Box(modifier = Modifier.fillMaxWidth()) {
-            KitDivider(insetStart = 0.dp, insetEnd = 0.dp)
-            KitOverlayProgress(visible = state.releasesLoading)
-        }
+        KitDivider(insetStart = 0.dp, insetEnd = 0.dp)
 
-        when {
-            state.releasesLoading && state.releases.isEmpty() -> {
-                Box(modifier = Modifier.padding(16.dp)) {
-                    KitPanel {
-                        Text(
-                            "Loading releases from ${state.repo}...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                }
-            }
-            !state.releasesError.isNullOrBlank() -> {
-                Box(modifier = Modifier.padding(16.dp)) {
-                    KitPanel {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+        PullToRefreshBox(
+            isRefreshing = state.releasesLoading,
+            onRefresh = vm::refreshReleases,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            when {
+                state.releasesLoading && state.releases.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                    ) {
+                        KitPanel {
                             Text(
-                                "Could not load releases",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                            Text(
-                                state.releasesError,
+                                "Loading releases from ${state.repo}...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp),
                             )
-                            KitTonalButton(text = "Retry", onClick = vm::refreshReleases)
                         }
                     }
                 }
-            }
-            filtered.isEmpty() -> {
-                Box(modifier = Modifier.padding(16.dp)) {
-                    KitPanel {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                if (state.releases.isEmpty()) "No published releases found" else "No matching releases",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                if (state.releases.isEmpty()) {
-                                    "Check the target repository in Settings or publish a release first."
-                                } else {
-                                    "Clear the search query or switch the ROM filter back to All."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (state.releases.isNotEmpty() && (state.releaseSearch.isNotBlank() || state.releaseSourceFilter != "All")) {
-                                KitTonalButton(
-                                    text = "Clear filters",
-                                    onClick = {
-                                        vm.setReleaseSearch("")
-                                        vm.setReleaseSourceFilter("All")
-                                    },
+                !state.releasesError.isNullOrBlank() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                    ) {
+                        KitPanel {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    "Could not load releases",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.error,
                                 )
+                                Text(
+                                    state.releasesError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                KitTonalButton(text = "Retry", onClick = vm::refreshReleases)
                             }
                         }
                     }
                 }
-            }
-            else -> {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 12.dp,
-                        bottom = bottomClearance,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(filtered, key = { it.release.id }) { item ->
-                        ReleaseCard(
-                            item = item,
-                            onOpen = { selectedReleaseId = item.release.id },
-                        )
+                filtered.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                    ) {
+                        KitPanel {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    if (state.releases.isEmpty()) "No published releases found" else "No matching releases",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    if (state.releases.isEmpty()) {
+                                        "Check the target repository in Settings or publish a release first."
+                                    } else {
+                                        "Clear the search query or switch the ROM filter back to All."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (state.releases.isNotEmpty() && (state.releaseSearch.isNotBlank() || state.releaseSourceFilter != "All")) {
+                                    KitTonalButton(
+                                        text = "Clear filters",
+                                        onClick = {
+                                            vm.setReleaseSearch("")
+                                            vm.setReleaseSourceFilter("All")
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 12.dp,
+                            bottom = bottomClearance,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(filtered, key = { it.release.id }) { item ->
+                            ReleaseCard(
+                                item = item,
+                                onOpen = { selectedReleaseId = item.release.id },
+                            )
+                        }
                     }
                 }
             }

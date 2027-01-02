@@ -169,6 +169,7 @@ fun BootkitRoot(
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showUpdatesSheet by remember { mutableStateOf(false) }
+    var showChangelogSheet by remember { mutableStateOf(false) }
     var showRebootSheet by remember { mutableStateOf(false) }
     var pagesWarm by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -347,6 +348,7 @@ fun BootkitRoot(
                                 state = settingsState,
                                 vm = vm,
                                 onOpenUpdates = { showUpdatesSheet = true },
+                                onOpenChangelog = { showChangelogSheet = true },
                             )
                         }
                     }
@@ -396,6 +398,14 @@ fun BootkitRoot(
             state = state,
             vm = vm,
             onDismiss = { showUpdatesSheet = false },
+        )
+    }
+
+    if (showChangelogSheet) {
+        ChangelogSheet(
+            state = state,
+            vm = vm,
+            onDismiss = { showChangelogSheet = false },
         )
     }
 
@@ -1176,6 +1186,9 @@ private fun UpdatesSheet(
 ) {
     val context = LocalContext.current
     val sem = LocalBootkitSemanticColors.current
+    LaunchedEffect(state.updateChannel) {
+        if (state.updateInfo == null && !state.updateChecking) vm.checkAppUpdate()
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.background,
@@ -1311,6 +1324,26 @@ private fun UpdatesSheet(
                             }
                         }
                     }
+                    if (info != null && info.releaseNotes.isNotBlank()) {
+                        KitDivider(insetStart = 0.dp, insetEnd = 0.dp)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (info.publishedDate.isNotBlank()) {
+                                    "What's new · ${info.publishedDate}"
+                                } else {
+                                    "What's new"
+                                },
+                                style = tabularStyle(MaterialTheme.typography.labelMedium),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = info.releaseNotes.take(2400),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1335,6 +1368,184 @@ private fun UpdatesSheet(
                         }
                     },
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChangelogSheet(
+    state: BootkitUiState,
+    vm: BootkitViewModel,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val sem = LocalBootkitSemanticColors.current
+    LaunchedEffect(Unit) { vm.loadAppChangelog() }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        "Changelog",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Installed: v${BuildConfig.VERSION_NAME}",
+                        style = tabularStyle(MaterialTheme.typography.bodySmall),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                KitQuietButton(
+                    text = if (state.changelogLoading) "Loading..." else "Refresh",
+                    enabled = !state.changelogLoading,
+                    onClick = { vm.loadAppChangelog(force = true) },
+                )
+            }
+
+            when {
+                state.changelogLoading && state.changelogEntries.isEmpty() -> {
+                    KitPanel(loading = true) {
+                        Text(
+                            "Loading Bootkit release history...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+                !state.changelogError.isNullOrBlank() && state.changelogEntries.isEmpty() -> {
+                    KitPanel {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                "Could not load changelog",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Text(
+                                state.changelogError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            KitTonalButton(
+                                text = "Retry",
+                                onClick = { vm.loadAppChangelog(force = true) },
+                            )
+                        }
+                    }
+                }
+                state.changelogEntries.isEmpty() -> {
+                    KitPanel {
+                        Text(
+                            "No published Bootkit releases found yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+                else -> {
+                    state.changelogError?.let { err ->
+                        KitNoticeBanner(
+                            message = err,
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                    state.changelogEntries.forEach { entry ->
+                        val isCurrent = entry.version.equals(BuildConfig.VERSION_NAME, ignoreCase = true)
+                        KitPanel {
+                            Column(
+                                modifier = Modifier.padding(15.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Text(
+                                            text = entry.title,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = listOf(entry.tagName, entry.publishedDate)
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" · "),
+                                            style = tabularStyle(MaterialTheme.typography.labelSmall),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    val (tagLabel, tagBg, tagFg) = when {
+                                        isCurrent -> Triple("Current", sem.okContainer, sem.onOkContainer)
+                                        entry.isPrerelease -> Triple(
+                                            "CI",
+                                            MaterialTheme.colorScheme.primaryContainer,
+                                            MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                        else -> Triple(
+                                            "Stable",
+                                            MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    KitTag(label = tagLabel, containerColor = tagBg, contentColor = tagFg)
+                                }
+                                Text(
+                                    text = entry.notes.take(1800).ifBlank { "No release notes provided." },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (entry.releaseUrl.startsWith("https://github.com/")) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        KitQuietButton(
+                                            text = "Open on GitHub",
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(entry.releaseUrl)),
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

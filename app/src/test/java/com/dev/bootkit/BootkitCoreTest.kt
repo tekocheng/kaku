@@ -16,6 +16,7 @@ import com.dev.bootkit.data.notify.UpdateNotifier
 import com.dev.bootkit.data.notify.WorkflowNotifier
 import com.dev.bootkit.data.parser.ReleaseParser
 import com.dev.bootkit.data.parser.WorkflowSchemaParser
+import com.dev.bootkit.ui.BootkitViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -321,5 +322,36 @@ class BootkitCoreTest {
             blockedBlank = e.message.orEmpty().contains("PAT")
         }
         assertTrue(blockedBlank)
+    }
+
+    @Test
+    fun refreshStaleCooldownAndAppChangelogMappingWork() {
+        assertTrue(BootkitViewModel.isRefreshStale(0L, 1_000L, 30_000L))
+        assertFalse(BootkitViewModel.isRefreshStale(10_000L, 39_999L, 30_000L))
+        assertTrue(BootkitViewModel.isRefreshStale(10_000L, 40_000L, 30_000L))
+
+        val releases = listOf(
+            GitHubRelease(
+                id = 1L,
+                tagName = "v1.0.2-ci.5.b85e43c",
+                name = "Bootkit CI 1.0.2-ci.5.b85e43c",
+                body = "<!-- version-code:5 -->\n- Harden AK3 fd 3",
+                draft = false,
+                prerelease = true,
+                publishedAt = "2027-01-02T03:35:00Z",
+            ),
+            GitHubRelease(
+                id = 2L,
+                tagName = "v1.0.2-draft",
+                draft = true,
+            ),
+        )
+        val entries = GitHubClient.toAppChangelogEntries(releases, "tekocheng/bootkit")
+        assertEquals(1, entries.size)
+        assertEquals("1.0.2-ci.5.b85e43c", entries[0].version)
+        assertEquals("2027-01-02", entries[0].publishedDate)
+        assertTrue(entries[0].isPrerelease)
+        assertEquals("- Harden AK3 fd 3", entries[0].notes)
+        assertEquals("https://github.com/tekocheng/bootkit/releases/tag/v1.0.2-ci.5.b85e43c", entries[0].releaseUrl)
     }
 }

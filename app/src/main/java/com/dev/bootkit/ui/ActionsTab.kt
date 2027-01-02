@@ -50,6 +50,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -158,145 +159,167 @@ fun ActionsTab(
             }
         }
 
-        // Overlay progress on divider so the list below never relayouts while sliding.
-        Box(modifier = Modifier.fillMaxWidth()) {
-            KitDivider(insetStart = 0.dp, insetEnd = 0.dp)
-            KitOverlayProgress(visible = state.actionsLoading)
-        }
+        KitDivider(insetStart = 0.dp, insetEnd = 0.dp)
 
-        AnimatedContent(
-            targetState = section,
-            transitionSpec = {
-                val dir = if (targetState > initialState) 1 else -1
-                (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 5 * dir } + fadeIn(tween(180)))
-                    .togetherWith(slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 5 * dir } + fadeOut(tween(140)))
-            },
+        PullToRefreshBox(
+            isRefreshing = state.actionsLoading,
+            onRefresh = vm::refreshActions,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            label = "actionsSection",
-        ) { activeSection ->
-            if (activeSection == 0) {
-                when {
-                    !state.runsError.isNullOrBlank() -> {
-                        Box(modifier = Modifier.padding(16.dp)) {
-                            KitPanel {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        "Could not load recent runs",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                    Text(
-                                        state.runsError,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    KitTonalButton(text = "Retry runs", onClick = vm::refreshActions)
+        ) {
+            AnimatedContent(
+                targetState = section,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(tween(200, easing = FastOutSlowInEasing)) { it / 5 * dir } + fadeIn(tween(180)))
+                        .togetherWith(slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 5 * dir } + fadeOut(tween(140)))
+                },
+                modifier = Modifier.fillMaxSize(),
+                label = "actionsSection",
+            ) { activeSection ->
+                if (activeSection == 0) {
+                    when {
+                        !state.runsError.isNullOrBlank() -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                            ) {
+                                KitPanel {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            "Could not load recent runs",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                        Text(
+                                            state.runsError,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        KitTonalButton(text = "Retry runs", onClick = vm::refreshActions)
+                                    }
                                 }
                             }
                         }
-                    }
-                    !state.actionsLoading && state.runs.isEmpty() -> {
-                        Box(modifier = Modifier.padding(16.dp)) {
-                            KitPanel {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text("No workflow runs yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "No runs returned for ${state.repo}. Switch to Workflows to trigger one.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    else -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 12.dp,
-                                bottom = bottomClearance,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            items(state.runs, key = { it.id }) { run ->
-                                RunCard(
-                                    run = run,
-                                    onClick = { selectedRunId = run.id },
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                when {
-                    !state.workflowsError.isNullOrBlank() -> {
-                        Box(modifier = Modifier.padding(16.dp)) {
-                            KitPanel {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        "Could not load workflows",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                    Text(
-                                        state.workflowsError,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    KitTonalButton(text = "Retry workflows", onClick = vm::refreshActions)
-                                }
-                            }
-                        }
-                    }
-                    !state.actionsLoading && filteredWorkflows.isEmpty() -> {
-                        Box(modifier = Modifier.padding(16.dp)) {
-                            KitPanel {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text("No workflows in this category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                    if (state.workflowCategoryFilter != "All") {
-                                        KitTonalButton(
-                                            text = "Show all categories",
-                                            onClick = { vm.setWorkflowCategoryFilter("All") },
+                        !state.actionsLoading && state.runs.isEmpty() -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                            ) {
+                                KitPanel {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text("No workflow runs yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "No runs returned for ${state.repo}. Switch to Workflows to trigger one.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
                             }
                         }
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 12.dp,
+                                    bottom = bottomClearance,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(state.runs, key = { it.id }) { run ->
+                                    RunCard(
+                                        run = run,
+                                        onClick = { selectedRunId = run.id },
+                                    )
+                                }
+                            }
+                        }
                     }
-                    else -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 12.dp,
-                                bottom = bottomClearance,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            items(filteredWorkflows, key = { it.fileName }) { wf ->
-                                WorkflowCard(
-                                    wf = wf,
-                                    hasPat = state.hasPat,
-                                    onOpenDispatch = { vm.openWorkflowDispatch(wf) },
-                                    onOpenUrl = openUrl,
-                                )
+                } else {
+                    when {
+                        !state.workflowsError.isNullOrBlank() -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                            ) {
+                                KitPanel {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            "Could not load workflows",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                        Text(
+                                            state.workflowsError,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        KitTonalButton(text = "Retry workflows", onClick = vm::refreshActions)
+                                    }
+                                }
+                            }
+                        }
+                        !state.actionsLoading && filteredWorkflows.isEmpty() -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                            ) {
+                                KitPanel {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text("No workflows in this category", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        if (state.workflowCategoryFilter != "All") {
+                                            KitTonalButton(
+                                                text = "Show all categories",
+                                                onClick = { vm.setWorkflowCategoryFilter("All") },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = 16.dp,
+                                    end = 16.dp,
+                                    top = 12.dp,
+                                    bottom = bottomClearance,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                items(filteredWorkflows, key = { it.fileName }) { wf ->
+                                    WorkflowCard(
+                                        wf = wf,
+                                        hasPat = state.hasPat,
+                                        onOpenDispatch = { vm.openWorkflowDispatch(wf) },
+                                        onOpenUrl = openUrl,
+                                    )
+                                }
                             }
                         }
                     }

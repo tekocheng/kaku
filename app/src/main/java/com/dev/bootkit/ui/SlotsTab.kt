@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -115,13 +116,18 @@ fun SlotsTab(
         slots.commonPartitions.size
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    PullToRefreshBox(
+        isRefreshing = state.deviceLoading,
+        onRefresh = vm::refreshDevice,
+        modifier = Modifier.fillMaxSize(),
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         AnimatedVisibility(
             visible = !state.deviceError.isNullOrBlank(),
             enter = expandVertically() + fadeIn(),
@@ -137,7 +143,7 @@ fun SlotsTab(
         }
 
         // Single focal workbench panel: slot readout, kernel identity, root posture, and A/B quick tiles.
-        KitPanel(loading = state.deviceLoading) {
+        KitPanel {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -338,6 +344,7 @@ fun SlotsTab(
         }
 
         Spacer(Modifier.height(bottomClearance))
+        }
     }
 
     if (showRawSheet) {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -77,6 +78,7 @@ fun SettingsTab(
     state: SettingsTabState,
     vm: BootkitViewModel,
     onOpenUpdates: () -> Unit,
+    onOpenChangelog: () -> Unit,
 ) {
     val context = LocalContext.current
     val sem = LocalBootkitSemanticColors.current
@@ -253,6 +255,13 @@ fun SettingsTab(
                         )
                     }
                 } else null,
+            )
+            KitDivider(insetStart = 50.dp)
+            KitMenuRow(
+                title = "Changelog",
+                subtitle = "Release notes for v${BuildConfig.VERSION_NAME} and earlier",
+                leadingIcon = Icons.Rounded.Description,
+                onClick = onOpenChangelog,
             )
             KitDivider(insetStart = 50.dp)
             KitMenuRow(

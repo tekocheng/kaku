@@ -1,6 +1,7 @@
 package com.dev.bootkit.data.network
 
 import com.dev.bootkit.BuildConfig
+import com.dev.bootkit.data.model.AppChangelogEntry
 import com.dev.bootkit.data.model.AppUpdateInfo
 import com.dev.bootkit.data.model.GitHubRelease
 import com.dev.bootkit.data.model.GitHubWorkflowsResponse
@@ -329,6 +330,17 @@ class GitHubClient {
         baseInfo.copy(expectedSha256 = expectedSha)
     }
 
+    suspend fun fetchAppChangelog(
+        appRepo: String,
+        token: String = "",
+        limit: Int = 15,
+    ): List<AppChangelogEntry> = withContext(Dispatchers.IO) {
+        val url = buildRepoApiUrl(appRepo, listOf("releases"), mapOf("per_page" to limit.coerceIn(1, 30).toString()))
+        val body = executeGetWithPublicFallback(url, token, appRepo, "Contents: Read")
+        val releases = json.decodeFromString(ListSerializer(GitHubRelease.serializer()), body)
+        toAppChangelogEntries(releases, appRepo)
+    }
+
     private fun postAction(url: String, token: String, payload: String, repo: String) {
         BootkitHttp.execute(
             url = url,
@@ -530,6 +542,25 @@ class GitHubClient {
                 isPrerelease = isPre,
             )
         }
+
+        fun toAppChangelogEntries(
+            releases: List<GitHubRelease>,
+            appRepo: String,
+        ): List<AppChangelogEntry> = releases
+            .filter { !it.draft && it.tagName.isNotBlank() }
+            .map { rel ->
+                val tag = rel.tagName.trim()
+                val version = tag.trimStart('v', 'V')
+                AppChangelogEntry(
+                    tagName = tag,
+                    version = version,
+                    title = rel.name?.trim()?.ifBlank { tag } ?: tag,
+                    publishedDate = (rel.publishedAt ?: rel.createdAt).orEmpty().take(10),
+                    isPrerelease = rel.prerelease || ReleaseParser.isPrereleaseVersion(tag),
+                    notes = ReleaseParser.stripMarkers(rel.body),
+                    releaseUrl = rel.htmlUrl.ifBlank { "https://github.com/$appRepo/releases/tag/$tag" },
+                )
+            }
 
         fun buildRepoApiUrl(
             repo: String,

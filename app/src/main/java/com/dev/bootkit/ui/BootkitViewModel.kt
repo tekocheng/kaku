@@ -3,6 +3,7 @@ package com.dev.bootkit.ui
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -10,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.dev.bootkit.BuildConfig
 import com.dev.bootkit.data.flash.FlashEngine
+import com.dev.bootkit.data.model.AppChangelogEntry
 import com.dev.bootkit.data.model.AppUpdateInfo
 import com.dev.bootkit.data.model.BackupEntry
 import com.dev.bootkit.data.model.BootImageInspection
@@ -134,6 +136,10 @@ data class BootkitUiState(
     val updateError: String? = null,
     val updateDownloading: Boolean = false,
 
+    val changelogLoading: Boolean = false,
+    val changelogEntries: List<AppChangelogEntry> = emptyList(),
+    val changelogError: String? = null,
+
     val pendingConfirm: PendingConfirm? = null,
     val taskLog: TaskLogState? = null,
     val noticeMessage: String? = null,
@@ -146,9 +152,18 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
 
     private var activeRunPollJob: Job? = null
     private var updateCheckJob: Job? = null
+    private var deviceRefreshJob: Job? = null
+    private var releasesRefreshJob: Job? = null
+    private var actionsRefreshJob: Job? = null
+    private var changelogJob: Job? = null
     private var isForeground: Boolean = true
     private var releaseFilterUserSet: Boolean = false
     private var lastInspectedPickedFile: File? = null
+    private var lastDeviceSyncMs: Long = 0L
+    private var lastReleasesSyncMs: Long = 0L
+    private var lastActionsSyncMs: Long = 0L
+    private var lastUpdateCheckMs: Long = 0L
+    private var lastChangelogSyncMs: Long = 0L
 
     private val _uiState = MutableStateFlow(
         BootkitUiState(
@@ -175,19 +190,43 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setForeground(active: Boolean) {
         isForeground = active
+        if (active) {
+            autoRefreshCurrentTab()
+            if (_uiState.value.updateNotifyMode != NotifyMode.OFF &&
+                updateCheckJob?.isActive != true &&
+                isRefreshStale(lastUpdateCheckMs, nowMs(), UPDATE_REFRESH_TTL_MS)
+            ) {
+                checkAppUpdate(silent = true, notifyIfFound = true)
+            }
+        }
         syncForegroundPoll()
     }
 
     fun selectTab(index: Int) {
         _uiState.update { it.copy(selectedTab = index) }
-        val s = _uiState.value
-        if (index == 1 && s.releases.isEmpty() && !s.releasesLoading) refreshReleases()
+        autoRefreshTab(index)
         if (index == 2) {
-            if (s.workflows.isEmpty() && s.runs.isEmpty() && !s.actionsLoading) refreshActions()
             syncForegroundPoll()
         } else {
             activeRunPollJob?.cancel()
             activeRunPollJob = null
+        }
+    }
+
+    private fun autoRefreshCurrentTab() = autoRefreshTab(_uiState.value.selectedTab)
+
+    private fun autoRefreshTab(index: Int) {
+        val now = nowMs()
+        when (index) {
+            0 -> if (deviceRefreshJob?.isActive != true && isRefreshStale(lastDeviceSyncMs, now, DEVICE_REFRESH_TTL_MS)) {
+                refreshDevice()
+            }
+            1 -> if (releasesRefreshJob?.isActive != true && isRefreshStale(lastReleasesSyncMs, now, GITHUB_REFRESH_TTL_MS)) {
+                refreshReleases()
+            }
+            2 -> if (actionsRefreshJob?.isActive != true && isRefreshStale(lastActionsSyncMs, now, GITHUB_REFRESH_TTL_MS)) {
+                refreshActions()
+            }
         }
     }
 
@@ -210,7 +249,8 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshDevice() {
-        viewModelScope.launch {
+        if (deviceRefreshJob?.isActive == true) return
+        deviceRefreshJob = viewModelScope.launch {
             _uiState.update { it.copy(deviceLoading = true, deviceError = null) }
             runCatching {
                 val dev = FlashEngine.probeDevice()
@@ -218,6 +258,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 val backups = if (dev.hasRoot) FlashEngine.listBackups(dev.codename) else emptyList()
                 Triple(dev, slots, backups)
             }.onSuccess { (dev, slots, backups) ->
+                lastDeviceSyncMs = nowMs()
                 _uiState.update { cur ->
                     val autoFilter = if (!releaseFilterUserSet && dev.detectedRomSource.isNotBlank() &&
                         (cur.releases.isEmpty() || cur.releases.any { it.sourceLabel == dev.detectedRomSource })
@@ -509,12 +550,14 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshReleases() {
+        if (releasesRefreshJob?.isActive == true) return
         val repo = _uiState.value.repo
         val token = store.getGitHubPat()
-        viewModelScope.launch {
+        releasesRefreshJob = viewModelScope.launch {
             _uiState.update { it.copy(releasesLoading = true, releasesError = null) }
             runCatching { github.fetchReleases(repo, token) }
                 .onSuccess { list ->
+                    lastReleasesSyncMs = nowMs()
                     _uiState.update { cur ->
                         val detected = cur.device.detectedRomSource
                         val nextFilter = when {
@@ -601,14 +644,18 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshActions() {
+        if (actionsRefreshJob?.isActive == true) return
         val repo = _uiState.value.repo
         val token = store.getGitHubPat()
-        viewModelScope.launch {
+        actionsRefreshJob = viewModelScope.launch {
             _uiState.update { it.copy(actionsLoading = true, workflowsError = null, runsError = null) }
             val (wfRes, runsRes) = coroutineScope {
                 val wfDeferred = async { runCatching { github.fetchRepositoryWorkflows(repo, token) } }
                 val runsDeferred = async { runCatching { github.fetchRecentWorkflowRuns(repo, token) } }
                 wfDeferred.await() to runsDeferred.await()
+            }
+            if (wfRes.isSuccess && runsRes.isSuccess) {
+                lastActionsSyncMs = nowMs()
             }
             runsRes.getOrNull()?.let { runs ->
                 processRunTransitions(repo, runs)
@@ -765,9 +812,17 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         val clean = store.getTargetRepo()
         activeRunPollJob?.cancel()
         activeRunPollJob = null
+        releasesRefreshJob?.cancel()
+        releasesRefreshJob = null
+        actionsRefreshJob?.cancel()
+        actionsRefreshJob = null
+        lastReleasesSyncMs = 0L
+        lastActionsSyncMs = 0L
         _uiState.update {
             it.copy(
                 repo = clean,
+                releasesLoading = false,
+                actionsLoading = false,
                 releases = emptyList(),
                 workflows = emptyList(),
                 runs = emptyList(),
@@ -813,7 +868,9 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     fun setUpdateChannel(channel: UpdateChannel) {
         if (_uiState.value.updateChannel == channel) return
         store.setUpdateChannel(channel)
-        _uiState.update { it.copy(updateChannel = channel, updateInfo = null, updateError = null) }
+        updateCheckJob?.cancel()
+        updateCheckJob = null
+        _uiState.update { it.copy(updateChannel = channel, updateChecking = false, updateInfo = null, updateError = null) }
         postNotice("Update channel: ${channel.label}.")
     }
 
@@ -844,6 +901,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                     token = token,
                 )
             }.onSuccess { info ->
+                lastUpdateCheckMs = nowMs()
                 _uiState.update { it.copy(updateChecking = false, updateInfo = info, updateError = null) }
                 if (notifyIfFound && _uiState.value.updateNotifyMode != NotifyMode.OFF) {
                     val lastKey = store.getLastNotifiedUpdateKey()
@@ -979,7 +1037,47 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         deleteIfTransientCache(File(path))
     }
 
+    fun loadAppChangelog(force: Boolean = false) {
+        if (changelogJob?.isActive == true) return
+        val cur = _uiState.value
+        if (!force && cur.changelogEntries.isNotEmpty() &&
+            !isRefreshStale(lastChangelogSyncMs, nowMs(), GITHUB_REFRESH_TTL_MS)
+        ) {
+            return
+        }
+        val token = store.getGitHubPat()
+        changelogJob = viewModelScope.launch {
+            _uiState.update { it.copy(changelogLoading = true, changelogError = null) }
+            runCatching { github.fetchAppChangelog(BootkitStore.APP_UPDATE_REPO, token) }
+                .onSuccess { entries ->
+                    lastChangelogSyncMs = nowMs()
+                    _uiState.update {
+                        it.copy(changelogLoading = false, changelogEntries = entries, changelogError = null)
+                    }
+                }
+                .onFailure { exc ->
+                    _uiState.update {
+                        it.copy(
+                            changelogLoading = false,
+                            changelogError = exc.message ?: "Could not load changelog.",
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun nowMs(): Long = SystemClock.elapsedRealtime()
+
     private fun postNotice(msg: String) {
         _uiState.update { it.copy(noticeMessage = msg) }
+    }
+
+    companion object {
+        const val DEVICE_REFRESH_TTL_MS = 30_000L
+        const val GITHUB_REFRESH_TTL_MS = 90_000L
+        const val UPDATE_REFRESH_TTL_MS = 15L * 60_000L
+
+        fun isRefreshStale(lastSyncMs: Long, nowMs: Long, ttlMs: Long): Boolean =
+            lastSyncMs <= 0L || (nowMs - lastSyncMs) >= ttlMs
     }
 }
