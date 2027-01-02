@@ -815,7 +815,8 @@ object FlashEngine {
             esac
             chmod 0755 "${'$'}BIN"
             export BOOTMODE=true
-            sh "${'$'}BIN" 3 1 "${'$'}TARGET_ZIP" 2>&1
+            # Pass OUTFD=3 via command-level dup so ui_print stays isolated from $(...) and >/dev/null.
+            sh "${'$'}BIN" 3 3 "${'$'}TARGET_ZIP" 3>&1 2>&1
         """.trimIndent()
     }
 
@@ -932,7 +933,7 @@ object FlashEngine {
             cp -Pf "${'$'}SRC_IMG" "${'$'}STAGED" 2>/dev/null || { echo "! Failed to stage image."; exit 2; }
             [ -f "${'$'}STAGED" ] && [ ! -L "${'$'}STAGED" ] || { echo "! Source image became a symlink during staging."; exit 2; }
             chmod 0600 "${'$'}STAGED" 2>/dev/null || :
-            STAGED_SHA="${'$'}(sha256sum "${'$'}STAGED" 2>/dev/null | awk '{print ${'$'}1}' | tr 'A-F' 'a-f')"
+            STAGED_SHA="${'$'}(sha256sum "${'$'}STAGED" 2>/dev/null | cut -d ' ' -f 1 | tr 'A-F' 'a-f')"
             if [ -z "${'$'}STAGED_SHA" ] || [ "${'$'}STAGED_SHA" != "${'$'}EXPECTED_SHA" ]; then
               echo "! Staged image SHA-256 mismatch (expected=${'$'}EXPECTED_SHA actual=${'$'}{STAGED_SHA:-empty})."
               exit 5
@@ -967,11 +968,11 @@ object FlashEngine {
             if command -v blockdev >/dev/null 2>&1; then blockdev --flushbufs "${'$'}DST" >/dev/null 2>&1 || :; fi
             echo "Verifying flashed bytes via SHA-256 read-back..."
             if head -c 1 /dev/zero >/dev/null 2>&1; then
-              READ_SHA="${'$'}(head -c "${'$'}SRC_SIZE" "${'$'}DST" 2>/dev/null | sha256sum | awk '{print ${'$'}1}' | tr 'A-F' 'a-f')"
+              READ_SHA="${'$'}(head -c "${'$'}SRC_SIZE" "${'$'}DST" 2>/dev/null | sha256sum | cut -d ' ' -f 1 | tr 'A-F' 'a-f')"
             else
               FULL_4K=${'$'}((SRC_SIZE / 4096))
               TAIL_B=${'$'}((SRC_SIZE % 4096))
-              READ_SHA="${'$'}({ [ "${'$'}FULL_4K" -gt 0 ] && dd if="${'$'}DST" bs=4096 count="${'$'}FULL_4K" 2>/dev/null; [ "${'$'}TAIL_B" -gt 0 ] && dd if="${'$'}DST" bs=1 skip=${'$'}((FULL_4K * 4096)) count="${'$'}TAIL_B" 2>/dev/null; } | sha256sum | awk '{print ${'$'}1}' | tr 'A-F' 'a-f')"
+              READ_SHA="${'$'}({ [ "${'$'}FULL_4K" -gt 0 ] && dd if="${'$'}DST" bs=4096 count="${'$'}FULL_4K" 2>/dev/null; [ "${'$'}TAIL_B" -gt 0 ] && dd if="${'$'}DST" bs=1 skip=${'$'}((FULL_4K * 4096)) count="${'$'}TAIL_B" 2>/dev/null; } | sha256sum | cut -d ' ' -f 1 | tr 'A-F' 'a-f')"
             fi
             if [ -z "${'$'}READ_SHA" ] || [ "${'$'}READ_SHA" != "${'$'}EXPECTED_SHA" ]; then
               echo "! SHA-256 read-back mismatch (expected=${'$'}EXPECTED_SHA actual=${'$'}{READ_SHA:-empty})."
@@ -1024,7 +1025,7 @@ object FlashEngine {
             // Root-only backup image path on /sdcard: inspect magic, size, and SHA-256 strictly under root.
             val qPath = RootShell.shellQuote(imgFile.absolutePath)
             val meta = RootShell.runCapture(
-                "[ -f $qPath ] && [ ! -L $qPath ] && { HDR=\"\$(od -An -tx1 -N16 $qPath 2>/dev/null | tr -d ' \\r\\n')\"; [ -z \"\$HDR\" ] && command -v hexdump >/dev/null 2>&1 && HDR=\"\$(hexdump -n 16 -ve '1/1 \"%02x\"' $qPath 2>/dev/null)\"; printf '%s|%s|%s\\n' \"\$(wc -c < $qPath | tr -d '[:space:]')\" \"\$(sha256sum $qPath | awk '{print \$1}' | tr 'A-F' 'a-f')\" \"\$HDR\"; }",
+                "[ -f $qPath ] && [ ! -L $qPath ] && { HDR=\"\$(od -An -tx1 -N16 $qPath 2>/dev/null | tr -d ' \\r\\n')\"; [ -z \"\$HDR\" ] && command -v hexdump >/dev/null 2>&1 && HDR=\"\$(hexdump -n 16 -ve '1/1 \"%02x\"' $qPath 2>/dev/null)\"; printf '%s|%s|%s\\n' \"\$(wc -c < $qPath | tr -d '[:space:]')\" \"\$(sha256sum $qPath | cut -d ' ' -f 1 | tr 'A-F' 'a-f')\" \"\$HDR\"; }",
                 timeoutSeconds = 20L,
             ).firstOrNull().orEmpty().split('|')
             val imgBytes = meta.getOrNull(0)?.toLongOrNull() ?: 0L

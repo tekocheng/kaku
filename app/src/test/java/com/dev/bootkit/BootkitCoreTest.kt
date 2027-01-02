@@ -157,15 +157,21 @@ class BootkitCoreTest {
         assertTrue(ak3.contains(FlashEngine.STAGING_ROOT))
         assertTrue(ak3.contains("rmdir \"\$STAGING_ROOT\" \"/data/adb/bootkit\""))
         assertTrue(ak3.contains("rmdir \"/data/adb/kaku/tmp\" \"/data/adb/kaku\""))
+        assertTrue(ak3.contains("sh \"\$BIN\" 3 3 \"\$TARGET_ZIP\" 3>&1 2>&1"))
         assertTrue(ak3.contains(RootShell.shellQuote("/sdcard/a'b.zip")))
         assertTrue(ak3.contains("EXPECTED_SHA=${RootShell.shellQuote(sha)}"))
 
         val partScript = FlashEngine.buildFlashPartitionScript("_a", "boot", "/sdcard/boot.img", 1024L, sha)
         assertTrue(partScript.contains("Verifying flashed bytes via SHA-256 read-back..."))
         assertTrue(partScript.contains("Zero-filling trailing partition bytes..."))
+        assertTrue(partScript.contains("cut -d ' ' -f 1"))
+        assertFalse(partScript.contains("awk "))
         assertTrue(partScript.contains(FlashEngine.STAGING_ROOT))
         assertTrue(partScript.contains("rmdir \"\$STAGING_ROOT\" \"/data/adb/bootkit\""))
         assertTrue(partScript.contains("rmdir \"/data/adb/kaku/tmp\" \"/data/adb/kaku\""))
+
+        val unslottedScript = FlashEngine.buildFlashPartitionScript("", "dtbo", "/sdcard/dtbo.img", 1024L, sha)
+        assertTrue(unslottedScript.contains("for candidate in \"\$PART_BASE\"; do"))
     }
 
     @Test

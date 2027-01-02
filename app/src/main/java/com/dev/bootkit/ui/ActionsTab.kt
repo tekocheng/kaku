@@ -631,6 +631,7 @@ private fun RunDetailSheet(
 @Composable
 fun WorkflowDispatchDialog(
     workflow: WorkflowDefinition,
+    hasPat: Boolean,
     isLoadingSchema: Boolean,
     schemaError: String?,
     onDismiss: () -> Unit,
@@ -642,7 +643,7 @@ fun WorkflowDispatchDialog(
         }
     }
     val missingRequired = workflow.inputs.any { it.required && values[it.key].orEmpty().isBlank() }
-    val canConfirm = !isLoadingSchema && schemaError.isNullOrBlank() && workflow.supportsDispatch && !missingRequired
+    val canConfirm = hasPat && !isLoadingSchema && schemaError.isNullOrBlank() && workflow.supportsDispatch && !missingRequired
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -668,6 +669,13 @@ fun WorkflowDispatchDialog(
                         workflow.fileName,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (!hasPat) {
+                    KitNoticeBanner(
+                        message = "Read-only preview. Add a GitHub PAT in Settings to dispatch.",
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 when {

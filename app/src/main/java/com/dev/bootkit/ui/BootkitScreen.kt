@@ -435,6 +435,7 @@ fun BootkitRoot(
     state.dispatchDialogWorkflow?.let { wf ->
         WorkflowDispatchDialog(
             workflow = wf,
+            hasPat = state.hasPat,
             isLoadingSchema = state.dispatchSchemaLoading,
             schemaError = state.dispatchSchemaError,
             onDismiss = vm::dismissDispatchDialog,
@@ -1498,6 +1499,10 @@ private fun TaskLogDialog(
     onReboot: () -> Unit,
 ) {
     val sem = LocalBootkitSemanticColors.current
+    val logScrollState = rememberScrollState()
+    LaunchedEffect(log.lines.size) {
+        if (log.lines.isNotEmpty()) logScrollState.animateScrollTo(logScrollState.maxValue)
+    }
     AlertDialog(
         onDismissRequest = { if (!log.running) onClose() },
         title = { Text(log.title, fontWeight = FontWeight.SemiBold) },
@@ -1524,7 +1529,7 @@ private fun TaskLogDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 120.dp, max = 340.dp)
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(logScrollState)
                                 .padding(12.dp),
                         ) {
                             Text(

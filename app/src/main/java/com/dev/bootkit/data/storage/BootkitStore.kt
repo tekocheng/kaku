@@ -121,16 +121,6 @@ class BootkitStore(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
-    fun saveWorkflowStates(repo: String, states: Map<Long, String>) {
-        val key = "$KEY_WORKFLOW_STATES_PREFIX$repo"
-        val trimmed = states.entries.sortedByDescending { it.key }.take(40).associate { it.key to it.value }
-        val encoded = ReleaseParser.json.encodeToString(
-            MapSerializer(Long.serializer(), String.serializer()),
-            trimmed,
-        )
-        prefs.edit().putString(key, encoded).apply()
-    }
-
     fun getGitHubPat(): String = synchronized(vaultLock) {
         val encoded = vaultPrefs.getString(KEY_GITHUB_PAT, "").orEmpty().trim()
         if (encoded.isEmpty()) return ""

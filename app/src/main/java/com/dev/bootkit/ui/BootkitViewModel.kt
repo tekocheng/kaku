@@ -164,7 +164,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<BootkitUiState> = _uiState.asStateFlow()
 
     init {
-        cleanupPickedCache()
+        cleanupTransientCaches()
         WorkflowMonitorWorker.syncSchedule(app, _uiState.value.workflowNotifyMode)
         UpdateMonitorWorker.syncSchedule(app, _uiState.value.updateNotifyMode)
         refreshDevice()
@@ -194,12 +194,12 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     fun clearNotice() = _uiState.update { it.copy(noticeMessage = null) }
     fun notifyUser(message: String) = postNotice(message)
     fun dismissConfirm() {
-        deletePickedCacheFile(_uiState.value.pendingConfirm)
+        deleteTransientCacheFile(_uiState.value.pendingConfirm)
         _uiState.update { it.copy(pendingConfirm = null) }
     }
 
     fun dismissInspection() {
-        lastInspectedPickedFile?.let { deleteIfPickedCache(it) }
+        lastInspectedPickedFile?.let { deleteIfTransientCache(it) }
         lastInspectedPickedFile = null
         _uiState.update { it.copy(inspectionDialog = null) }
     }
@@ -274,7 +274,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             val info = FlashEngine.inspectBootImage(file, displayName = name)
-            lastInspectedPickedFile?.let { if (it != file) deleteIfPickedCache(it) }
+            lastInspectedPickedFile?.let { if (it != file) deleteIfTransientCache(it) }
             lastInspectedPickedFile = file
             _uiState.update { it.copy(inspectionDialog = info) }
         }
@@ -292,14 +292,13 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 postNotice(check.summary)
                 return@launch
             }
-            val maxBytes = _uiState.value.slots.partitionsForSlot(slotSuffix)
-                .firstOrNull { it.name.equals(partition, ignoreCase = true) }?.sizeBytes ?: 0L
+            val (effectiveSlot, maxBytes) = resolveRawTarget(slotSuffix, partition)
             _uiState.update {
                 it.copy(
                     pendingConfirm = PendingConfirm.FlashRawImage(
                         fileName = name,
                         filePath = file.absolutePath,
-                        slotSuffix = slotSuffix,
+                        slotSuffix = effectiveSlot,
                         partition = partition,
                         maxBytes = maxBytes,
                         headerCheck = check,
@@ -327,14 +326,13 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 postNotice("Could not detect partition for ${entry.name}. Select a target partition manually.")
                 return
             }
-            val maxBytes = _uiState.value.slots.partitionsForSlot(targetSlot)
-                .firstOrNull { it.name.equals(part, ignoreCase = true) }?.sizeBytes ?: 0L
+            val (effectiveSlot, maxBytes) = resolveRawTarget(targetSlot, part)
             _uiState.update {
                 it.copy(
                     pendingConfirm = PendingConfirm.FlashRawImage(
                         fileName = entry.name,
                         filePath = entry.path,
-                        slotSuffix = targetSlot,
+                        slotSuffix = effectiveSlot,
                         partition = part,
                         maxBytes = maxBytes,
                         headerCheck = null,
@@ -399,7 +397,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             is PendingConfirm.FlashAk3 -> {
                 runLoggedTask("Flashing ${action.fileName}", offerReboot = true) { log ->
                     val rc = FlashEngine.flashAnyKernelZip(action.filePath, action.expectedSha256, log)
-                    deleteIfPickedCache(File(action.filePath))
+                    deleteIfTransientCache(File(action.filePath))
                     rc
                 }
             }
@@ -414,7 +412,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                         allowUnslottedFallback = action.slotSuffix.isEmpty(),
                         onLine = log,
                     )
-                    deleteIfPickedCache(File(action.filePath))
+                    deleteIfTransientCache(File(action.filePath))
                     rc
                 }
             }
@@ -476,6 +474,10 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         offerReboot: Boolean,
         block: suspend (onLine: (String) -> Unit) -> Int,
     ) {
+        if (_uiState.value.taskLog?.running == true) {
+            postNotice("Another root task is already running.")
+            return
+        }
         _uiState.update {
             it.copy(taskLog = TaskLogState(title = title, running = true, lines = emptyList()))
         }
@@ -870,7 +872,10 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(updateError = "Blocked unexpected update URL.") }
             return
         }
-        val dir = File(app.cacheDir, "updates").apply { mkdirs() }
+        val dir = updatesCacheDir().apply {
+            mkdirs()
+            listFiles()?.forEach { it.delete() }
+        }
         val apkFile = File(dir, info.apkName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
         viewModelScope.launch {
             _uiState.update { it.copy(updateDownloading = true, updateError = null) }
@@ -933,28 +938,45 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             }.getOrNull()
         }
 
-    private fun pickedCacheDir(): File = File(app.cacheDir, "picked")
+    // Prefer slotted partition when present; fall back to unslotted commonPartitions on A/B devices.
+    private fun resolveRawTarget(slotSuffix: String, partition: String): Pair<String, Long> {
+        val slots = _uiState.value.slots
+        val slotted = slots.partitionsForSlot(slotSuffix)
+            .firstOrNull { it.name.equals(partition, ignoreCase = true) }
+        if (slotted != null) return slotSuffix to slotted.sizeBytes
+        val common = slots.commonPartitions
+            .firstOrNull { it.name.equals(partition, ignoreCase = true) }
+        if (common != null) return "" to common.sizeBytes
+        return slotSuffix to 0L
+    }
 
-    private fun cleanupPickedCache() {
+    private fun pickedCacheDir(): File = File(app.cacheDir, "picked")
+    private fun downloadsCacheDir(): File = File(app.cacheDir, "downloads")
+    private fun updatesCacheDir(): File = File(app.cacheDir, "updates")
+
+    private fun cleanupTransientCaches() {
         runCatching {
             pickedCacheDir().listFiles()?.forEach { it.delete() }
+            updatesCacheDir().listFiles()?.forEach { it.delete() }
         }
     }
 
-    private fun deleteIfPickedCache(file: File) {
+    private fun deleteIfTransientCache(file: File) {
         runCatching {
-            val base = pickedCacheDir().canonicalPath
-            if (file.canonicalPath.startsWith("$base${File.separator}")) file.delete()
+            val target = file.canonicalPath
+            val pickedBase = "${pickedCacheDir().canonicalPath}${File.separator}"
+            val downloadsBase = "${downloadsCacheDir().canonicalPath}${File.separator}"
+            if (target.startsWith(pickedBase) || target.startsWith(downloadsBase)) file.delete()
         }
     }
 
-    private fun deletePickedCacheFile(pending: PendingConfirm?) {
+    private fun deleteTransientCacheFile(pending: PendingConfirm?) {
         val path = when (pending) {
             is PendingConfirm.FlashAk3 -> pending.filePath
             is PendingConfirm.FlashRawImage -> pending.filePath
             else -> return
         }
-        deleteIfPickedCache(File(path))
+        deleteIfTransientCache(File(path))
     }
 
     private fun postNotice(msg: String) {
