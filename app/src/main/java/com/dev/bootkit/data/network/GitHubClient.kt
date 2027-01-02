@@ -413,9 +413,9 @@ class GitHubClient {
             connectTimeoutMs = 20_000,
             readTimeoutMs = 60_000,
         ).use { resp ->
-            if (ignoreNotFound && resp.code == 404) return
             if (!resp.isSuccessful) {
                 val errBody = BootkitHttp.readBoundedString(resp, MAX_ERROR_BODY_BYTES, "GitHub error")
+                if (ignoreNotFound && isMissingRefError(resp.code, errBody)) return
                 throw IOException(formatError(resp.code, errBody, repo, true, requiredPermissions))
             }
         }
@@ -511,6 +511,9 @@ class GitHubClient {
         private const val MAX_TEXT_BODY_BYTES = 8L * 1024L * 1024L
         private const val MAX_ERROR_BODY_BYTES = 256L * 1024L
         private const val MAX_DOWNLOAD_FILE_BYTES = 512L * 1024L * 1024L
+
+        internal fun isMissingRefError(code: Int, rawBody: String): Boolean =
+            code == 404 || (code == 422 && rawBody.contains("Reference does not exist", ignoreCase = true))
 
         fun sanitizePat(raw: String): String {
             var s = raw.trim().replace(Regex("[\\r\\n\\t]"), "")

@@ -374,6 +374,17 @@ class BootkitCoreTest {
         assertTrue(merged.endsWith("Updated caption"))
         assertEquals("Updated caption", ReleaseParser.stripMarkers(merged))
         assertEquals("Plain caption", ReleaseParser.mergeNotesWithHiddenMarkers("No marker", "Plain caption"))
+
+        val wfInputs = BootkitViewModel.buildPromoteWorkflowInputs(" marble-bianca-r1 ")
+        assertEquals(
+            mapOf("tag" to "marble-bianca-r1", "send_public" to "true", "dry_run" to "false", "force" to "false"),
+            wfInputs,
+        )
+
+        assertTrue(GitHubClient.isMissingRefError(404, """{"message":"Not Found"}"""))
+        assertTrue(GitHubClient.isMissingRefError(422, """{"message":"Reference does not exist"}"""))
+        assertFalse(GitHubClient.isMissingRefError(422, """{"message":"Validation Failed"}"""))
+        assertFalse(GitHubClient.isMissingRefError(403, """{"message":"Forbidden"}"""))
     }
 
     @Test

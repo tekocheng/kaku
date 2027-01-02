@@ -390,7 +390,7 @@ fun BootkitRoot(
         ConfirmActionDialog(
             pending = confirm,
             onDismiss = vm::dismissConfirm,
-            onConfirm = { deleteTag -> vm.confirmPendingAction(deleteTag) },
+            onConfirm = { secondary, useWorkflow -> vm.confirmPendingAction(secondary, useWorkflow) },
         )
     }
 

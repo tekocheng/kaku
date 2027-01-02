@@ -473,9 +473,17 @@ internal fun RebootSheet(
 internal fun ConfirmActionDialog(
     pending: PendingConfirm,
     onDismiss: () -> Unit,
-    onConfirm: (secondaryOption: Boolean) -> Unit,
+    onConfirm: (secondaryOption: Boolean, useWorkflow: Boolean) -> Unit,
 ) {
+    val blockedUntaggedDraft = pending is PendingConfirm.PromoteRelease && pending.fromDraft && pending.tagName.isBlank()
     var secondaryChecked by remember(pending) { mutableStateOf(false) }
+    var useWorkflowChecked by remember(pending) {
+        mutableStateOf(
+            pending is PendingConfirm.PromoteRelease &&
+                pending.supportsPromoteWorkflow &&
+                !blockedUntaggedDraft,
+        )
+    }
     val (title, body, confirmLabel, destructive) = when (pending) {
         is PendingConfirm.FlashAk3 -> {
             val shaLine = when {
@@ -528,33 +536,45 @@ internal fun ConfirmActionDialog(
                 true,
             )
         }
-        is PendingConfirm.PromoteRelease -> if (pending.fromDraft) {
+        is PendingConfirm.PromoteRelease -> {
             val tagLabel = pending.tagName.ifBlank { "release" }
-            val draftBody = if (pending.tagName.isBlank()) {
-                "This draft release has no git tag yet. Assign a tag on GitHub before publishing."
-            } else {
-                "Publish this draft release publicly on ${pending.repo}."
+            when {
+                blockedUntaggedDraft -> Quadruple(
+                    "Publish draft $tagLabel",
+                    "This draft release has no git tag yet. Assign a tag on GitHub before publishing.",
+                    "Publish",
+                    false,
+                )
+                useWorkflowChecked -> Quadruple(
+                    if (pending.fromDraft) "Publish & send $tagLabel" else "Promote & send $tagLabel",
+                    "Dispatches ${BootkitViewModel.PROMOTE_WORKFLOW_FILE} on ${pending.repo} to verify SHA-256, promote to stable, and upload to the public Telegram channel.",
+                    if (pending.fromDraft) "Publish & send" else "Promote & send",
+                    false,
+                )
+                pending.fromDraft -> Quadruple(
+                    "Publish draft $tagLabel",
+                    "Publish this draft release directly on ${pending.repo} (GitHub only, does not post to Telegram).",
+                    "Publish",
+                    false,
+                )
+                else -> Quadruple(
+                    "Promote $tagLabel to stable",
+                    "Remove the pre-release flag from $tagLabel on ${pending.repo} (GitHub only, does not post to Telegram).",
+                    "Promote",
+                    false,
+                )
             }
-            Quadruple(
-                "Publish draft $tagLabel",
-                draftBody,
-                "Publish",
-                false,
-            )
-        } else {
-            Quadruple(
-                "Promote ${pending.tagName} to stable",
-                "Remove the pre-release flag from ${pending.tagName} on ${pending.repo}.",
-                "Promote",
-                false,
-            )
         }
     }
 
-    val blockedUntaggedDraft = pending is PendingConfirm.PromoteRelease && pending.fromDraft && pending.tagName.isBlank()
+    val showWorkflowToggle = pending is PendingConfirm.PromoteRelease &&
+        pending.supportsPromoteWorkflow &&
+        !blockedUntaggedDraft
     val checkboxLabel = when (pending) {
         is PendingConfirm.DeleteRelease -> pending.tagName.takeIf { it.isNotBlank() }?.let { "Also delete git tag $it" }
-        is PendingConfirm.PromoteRelease -> if (pending.fromDraft && !blockedUntaggedDraft) "Publish as pre-release" else null
+        is PendingConfirm.PromoteRelease -> if (pending.fromDraft && !blockedUntaggedDraft && !useWorkflowChecked) {
+            "Publish as pre-release"
+        } else null
         else -> null
     }
 
@@ -564,6 +584,25 @@ internal fun ConfirmActionDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(body, style = MaterialTheme.typography.bodyMedium)
+                if (showWorkflowToggle) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { useWorkflowChecked = !useWorkflowChecked },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = useWorkflowChecked,
+                            onCheckedChange = { useWorkflowChecked = it },
+                        )
+                        Text(
+                            text = "Use ${BootkitViewModel.PROMOTE_WORKFLOW_FILE} (post to Telegram)",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
                 if (checkboxLabel != null) {
                     Row(
                         modifier = Modifier
@@ -591,7 +630,7 @@ internal fun ConfirmActionDialog(
         confirmButton = {
             Button(
                 enabled = !blockedUntaggedDraft,
-                onClick = { onConfirm(secondaryChecked) },
+                onClick = { onConfirm(secondaryChecked, useWorkflowChecked) },
                 shape = RoundedCornerShape(10.dp),
                 colors = if (destructive) {
                     ButtonDefaults.buttonColors(

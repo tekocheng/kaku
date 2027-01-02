@@ -99,6 +99,7 @@ sealed interface PendingConfirm {
         val tagName: String,
         val repo: String,
         val fromDraft: Boolean,
+        val supportsPromoteWorkflow: Boolean,
     ) : PendingConfirm
 }
 
@@ -427,13 +428,16 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun requestPromoteRelease(item: ReleaseViewItem) {
-        _uiState.update {
-            it.copy(
+        _uiState.update { cur ->
+            val hasPromoteWf = cur.workflows.any { it.fileName == PROMOTE_WORKFLOW_FILE } ||
+                cur.repo.equals(BootkitStore.DEFAULT_REPO, ignoreCase = true)
+            cur.copy(
                 pendingConfirm = PendingConfirm.PromoteRelease(
                     releaseId = item.release.id,
                     tagName = item.release.tagName,
-                    repo = it.repo,
+                    repo = cur.repo,
                     fromDraft = item.release.draft,
+                    supportsPromoteWorkflow = hasPromoteWf,
                 ),
             )
         }
@@ -493,7 +497,10 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun confirmPendingAction(secondaryOption: Boolean = false) {
+    fun confirmPendingAction(
+        secondaryOption: Boolean = false,
+        useWorkflow: Boolean = false,
+    ) {
         val action = _uiState.value.pendingConfirm ?: return
         _uiState.update { it.copy(pendingConfirm = null) }
         when (action) {
@@ -571,6 +578,29 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             }
             is PendingConfirm.PromoteRelease -> {
                 val token = store.getGitHubPat()
+                if (useWorkflow && action.tagName.isNotBlank()) {
+                    viewModelScope.launch {
+                        runCatching {
+                            github.dispatchWorkflow(
+                                repo = action.repo,
+                                token = token,
+                                workflowFile = PROMOTE_WORKFLOW_FILE,
+                                inputs = buildPromoteWorkflowInputs(action.tagName),
+                            )
+                        }.onSuccess {
+                            if (_uiState.value.workflowNotifyMode == NotifyMode.ALWAYS) {
+                                WorkflowMonitorWorker.scheduleFollowUp(app)
+                            }
+                            lastReleasesSyncMs = 0L
+                            lastActionsSyncMs = 0L
+                            postNotice("Dispatched $PROMOTE_WORKFLOW_FILE for ${action.tagName}.")
+                            refreshActions()
+                        }.onFailure { exc ->
+                            postNotice(exc.message ?: "Could not dispatch $PROMOTE_WORKFLOW_FILE.")
+                        }
+                    }
+                    return
+                }
                 val targetPrerelease = if (action.fromDraft) secondaryOption else false
                 viewModelScope.launch {
                     _uiState.update { it.copy(releasesLoading = true) }
@@ -1245,9 +1275,17 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     companion object {
+        const val PROMOTE_WORKFLOW_FILE = "promote-release.yml"
         const val DEVICE_REFRESH_TTL_MS = 30_000L
         const val GITHUB_REFRESH_TTL_MS = 90_000L
         const val UPDATE_REFRESH_TTL_MS = 15L * 60_000L
+
+        fun buildPromoteWorkflowInputs(tagName: String): Map<String, String> = mapOf(
+            "tag" to tagName.trim(),
+            "send_public" to "true",
+            "dry_run" to "false",
+            "force" to "false",
+        )
 
         fun isRefreshStale(lastSyncMs: Long, nowMs: Long, ttlMs: Long): Boolean =
             lastSyncMs <= 0L || (nowMs - lastSyncMs) >= ttlMs
