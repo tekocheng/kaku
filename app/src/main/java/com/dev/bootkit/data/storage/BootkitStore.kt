@@ -6,9 +6,11 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.dev.bootkit.data.model.NotifyMode
+import com.dev.bootkit.data.model.PushServiceType
 import com.dev.bootkit.data.model.ThemePreference
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.model.WorkflowRunSummary
+import com.dev.bootkit.data.network.BootkitHttp
 import com.dev.bootkit.data.network.GitHubClient
 import com.dev.bootkit.data.notify.WorkflowNotifier
 import com.dev.bootkit.data.parser.ReleaseParser
@@ -16,6 +18,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -92,6 +95,81 @@ class BootkitStore(context: Context) {
         prefs.edit().putString(KEY_LAST_NOTIFIED_UPDATE, key).apply()
     }
 
+    fun getPushServiceType(): PushServiceType {
+        val raw = prefs.getString(KEY_PUSH_SERVICE_TYPE, PushServiceType.AUTO.name).orEmpty()
+        return PushServiceType.entries.firstOrNull { it.name == raw } ?: PushServiceType.AUTO
+    }
+
+    fun setPushServiceType(type: PushServiceType) {
+        prefs.edit().putString(KEY_PUSH_SERVICE_TYPE, type.name).apply()
+    }
+
+    fun getOrCreatePushDeviceId(): String {
+        val existing = prefs.getString(KEY_PUSH_DEVICE_ID, "").orEmpty().trim()
+        if (existing.length in 16..64) return existing
+        val bytes = ByteArray(16)
+        SecureRandom().nextBytes(bytes)
+        val created = bytes.joinToString("") { "%02x".format(it) }
+        prefs.edit().putString(KEY_PUSH_DEVICE_ID, created).apply()
+        return created
+    }
+
+    fun getPushRelayUrl(): String =
+        prefs.getString(KEY_PUSH_RELAY_URL, "").orEmpty().trim().trimEnd('/')
+
+    fun setPushRelayUrl(raw: String): Boolean {
+        val clean = raw.trim().trimEnd('/')
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_PUSH_RELAY_URL).putBoolean(KEY_PUSH_RELAY_REGISTERED, false).apply()
+            return true
+        }
+        val parsed = runCatching { BootkitHttp.parseHttpsUri(clean) }.getOrNull() ?: return false
+        if (parsed.host.isNullOrBlank()) return false
+        prefs.edit().putString(KEY_PUSH_RELAY_URL, clean).putBoolean(KEY_PUSH_RELAY_REGISTERED, false).apply()
+        return true
+    }
+
+    fun getUnifiedPushDistributor(): String =
+        prefs.getString(KEY_UP_DISTRIBUTOR, "").orEmpty().trim()
+
+    fun setUnifiedPushDistributor(pkg: String) {
+        prefs.edit().putString(KEY_UP_DISTRIBUTOR, pkg.trim()).apply()
+    }
+
+    fun getUnifiedPushEndpoint(): String =
+        prefs.getString(KEY_UP_ENDPOINT, "").orEmpty().trim()
+
+    fun setUnifiedPushEndpoint(endpoint: String) {
+        prefs.edit().putString(KEY_UP_ENDPOINT, endpoint.trim()).apply()
+    }
+
+    fun getFcmToken(): String =
+        prefs.getString(KEY_FCM_TOKEN, "").orEmpty().trim()
+
+    fun setFcmToken(token: String) {
+        prefs.edit().putString(KEY_FCM_TOKEN, token.trim()).apply()
+    }
+
+    fun isPushRelayRegistered(): Boolean = prefs.getBoolean(KEY_PUSH_RELAY_REGISTERED, false)
+
+    fun setPushRelayRegistered(registered: Boolean) {
+        prefs.edit().putBoolean(KEY_PUSH_RELAY_REGISTERED, registered).apply()
+    }
+
+    fun getLastPushError(): String = prefs.getString(KEY_PUSH_LAST_ERROR, "").orEmpty()
+
+    fun setLastPushError(msg: String) {
+        prefs.edit().putString(KEY_PUSH_LAST_ERROR, msg.trim().take(240)).apply()
+    }
+
+    fun getPushRelaySecret(): String = readVaultSecret(KEY_PUSH_RELAY_SECRET)
+
+    fun setPushRelaySecret(secret: String): Boolean {
+        val ok = writeVaultSecret(KEY_PUSH_RELAY_SECRET, secret.trim())
+        if (ok) prefs.edit().putBoolean(KEY_PUSH_RELAY_REGISTERED, false).apply()
+        return ok
+    }
+
     @SuppressLint("ApplySharedPref")
     fun applyWorkflowTransitions(
         repo: String,
@@ -123,31 +201,35 @@ class BootkitStore(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
-    fun getGitHubPat(): String = synchronized(vaultLock) {
-        val encoded = vaultPrefs.getString(KEY_GITHUB_PAT, "").orEmpty().trim()
+    fun getGitHubPat(): String = readVaultSecret(KEY_GITHUB_PAT)
+
+    fun setGitHubPat(token: String): Boolean =
+        writeVaultSecret(KEY_GITHUB_PAT, GitHubClient.sanitizePat(token))
+
+    private fun readVaultSecret(keyName: String): String = synchronized(vaultLock) {
+        val encoded = vaultPrefs.getString(keyName, "").orEmpty().trim()
         if (encoded.isEmpty()) return ""
         return runCatching {
             val key = getOrCreateSecretKey()
-            decryptAesGcm(encoded, key, KEY_GITHUB_PAT)
+            decryptAesGcm(encoded, key, keyName)
         }.getOrElse { exc ->
             // Only wipe on permanent corruption; keep secret intact across transient Keystore lock errors.
             if (exc is IllegalArgumentException || exc is AEADBadTagException || exc is InvalidKeyException) {
-                vaultPrefs.edit().remove(KEY_GITHUB_PAT).apply()
+                vaultPrefs.edit().remove(keyName).apply()
             }
             ""
         }
     }
 
     @SuppressLint("ApplySharedPref")
-    fun setGitHubPat(token: String): Boolean = synchronized(vaultLock) {
-        val clean = GitHubClient.sanitizePat(token)
+    private fun writeVaultSecret(keyName: String, clean: String): Boolean = synchronized(vaultLock) {
         if (clean.isEmpty()) {
-            return vaultPrefs.edit().remove(KEY_GITHUB_PAT).commit()
+            return vaultPrefs.edit().remove(keyName).commit()
         }
         return runCatching {
             val key = getOrCreateSecretKey()
-            val encoded = encryptAesGcm(clean, key, KEY_GITHUB_PAT)
-            vaultPrefs.edit().putString(KEY_GITHUB_PAT, encoded).commit()
+            val encoded = encryptAesGcm(clean, key, keyName)
+            vaultPrefs.edit().putString(keyName, encoded).commit()
         }.getOrDefault(false)
     }
 
@@ -208,6 +290,15 @@ class BootkitStore(context: Context) {
         private const val KEY_UPDATE_CHANNEL = "update_channel"
         private const val KEY_UPDATE_NOTIFY_MODE = "update_notify_mode"
         private const val KEY_LAST_NOTIFIED_UPDATE = "last_notified_update"
+        private const val KEY_PUSH_SERVICE_TYPE = "push_service_type"
+        private const val KEY_PUSH_DEVICE_ID = "push_device_id"
+        private const val KEY_PUSH_RELAY_URL = "push_relay_url"
+        private const val KEY_PUSH_RELAY_REGISTERED = "push_relay_registered"
+        private const val KEY_PUSH_LAST_ERROR = "push_last_error"
+        private const val KEY_UP_DISTRIBUTOR = "up_distributor"
+        private const val KEY_UP_ENDPOINT = "up_endpoint"
+        private const val KEY_FCM_TOKEN = "fcm_token"
         private const val KEY_GITHUB_PAT = "github_pat"
+        private const val KEY_PUSH_RELAY_SECRET = "push_relay_secret"
     }
 }

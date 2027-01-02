@@ -15,6 +15,27 @@ enum class NotifyMode(val label: String) {
     ALWAYS("Always"),
 }
 
+enum class PushServiceType(val label: String, val description: String) {
+    AUTO("Auto", "Prefer Google FCM when configured, then UnifiedPush, otherwise In-App polling."),
+    GOOGLE_FCM("Google FCM", "Instant push via GMS / microG (needs Firebase config and push relay)."),
+    UNIFIED_PUSH("UnifiedPush", "Instant push via an installed UnifiedPush distributor (for example ntfy)."),
+    IN_APP("In-App (Polling)", "Local foreground and WorkManager polling with no push server."),
+}
+
+data class PushStatusSnapshot(
+    val selectedType: PushServiceType = PushServiceType.AUTO,
+    val resolvedType: PushServiceType = PushServiceType.IN_APP,
+    val gmsAvailable: Boolean = false,
+    val firebaseConfigured: Boolean = false,
+    val unifiedPushDistributors: List<String> = emptyList(),
+    val selectedUnifiedPushDistributor: String = "",
+    val relayUrl: String = "",
+    val hasRelaySecret: Boolean = false,
+    val registeredTokenPreview: String = "",
+    val relayRegistered: Boolean = false,
+    val lastError: String = "",
+)
+
 enum class UpdateChannel(val label: String, val description: String) {
     STABLE("Stable", "Only tagged stable releases."),
     CI("CI", "Stable releases and CI pre-releases from main."),

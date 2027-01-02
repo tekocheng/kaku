@@ -23,6 +23,8 @@ import com.dev.bootkit.data.model.DeviceInfo
 import com.dev.bootkit.data.model.FlashZipInspection
 import com.dev.bootkit.data.model.ImageHeaderCheck
 import com.dev.bootkit.data.model.NotifyMode
+import com.dev.bootkit.data.model.PushServiceType
+import com.dev.bootkit.data.model.PushStatusSnapshot
 import com.dev.bootkit.data.model.RebootTarget
 import com.dev.bootkit.data.model.ReleaseAsset
 import com.dev.bootkit.data.model.ReleaseViewItem
@@ -33,6 +35,7 @@ import com.dev.bootkit.data.model.WorkflowDefinition
 import com.dev.bootkit.data.model.WorkflowJobSummary
 import com.dev.bootkit.data.model.WorkflowRunSummary
 import com.dev.bootkit.data.network.GitHubClient
+import com.dev.bootkit.data.notify.PushManager
 import com.dev.bootkit.data.notify.UpdateMonitorWorker
 import com.dev.bootkit.data.notify.UpdateNotifier
 import com.dev.bootkit.data.notify.WorkflowMonitorWorker
@@ -112,6 +115,8 @@ data class BootkitUiState(
     val workflowNotifyMode: NotifyMode = NotifyMode.OFF,
     val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val updateNotifyMode: NotifyMode = NotifyMode.OFF,
+    val pushStatus: PushStatusSnapshot = PushStatusSnapshot(),
+    val pushSyncing: Boolean = false,
 
     val deviceLoading: Boolean = true,
     val device: DeviceInfo = DeviceInfo(),
@@ -185,6 +190,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             workflowNotifyMode = store.getWorkflowNotifyMode(),
             updateChannel = store.getUpdateChannel(),
             updateNotifyMode = store.getUpdateNotifyMode(),
+            pushStatus = PushManager.inspectStatus(application),
         ),
     )
     val uiState: StateFlow<BootkitUiState> = _uiState.asStateFlow()
@@ -193,6 +199,9 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         cleanupTransientCaches()
         WorkflowMonitorWorker.syncSchedule(app, _uiState.value.workflowNotifyMode)
         UpdateMonitorWorker.syncSchedule(app, _uiState.value.updateNotifyMode)
+        viewModelScope.launch {
+            PushManager.statusChanged.collect { refreshPushStatus() }
+        }
         refreshDevice()
         if (_uiState.value.updateNotifyMode != NotifyMode.OFF) {
             checkAppUpdate(silent = true, notifyIfFound = true)
@@ -202,6 +211,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     fun setForeground(active: Boolean) {
         isForeground = active
         if (active) {
+            refreshPushStatus()
             autoRefreshCurrentTab()
             if (_uiState.value.updateNotifyMode != NotifyMode.OFF &&
                 updateCheckJob?.isActive != true &&
@@ -982,6 +992,12 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 runsError = null,
             )
         }
+        if (store.isPushRelayRegistered()) {
+            viewModelScope.launch {
+                PushManager.syncRegistration(app)
+                refreshPushStatus()
+            }
+        }
         postNotice("Repository saved: $clean")
     }
 
@@ -1023,7 +1039,100 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         updateCheckJob?.cancel()
         updateCheckJob = null
         _uiState.update { it.copy(updateChannel = channel, updateChecking = false, updateInfo = null, updateError = null) }
+        if (store.isPushRelayRegistered()) {
+            viewModelScope.launch {
+                PushManager.syncRegistration(app)
+                refreshPushStatus()
+            }
+        }
         postNotice("Update channel: ${channel.label}.")
+    }
+
+    fun refreshPushStatus() {
+        _uiState.update { it.copy(pushStatus = PushManager.inspectStatus(app)) }
+    }
+
+    fun setPushServiceType(type: PushServiceType) {
+        val prevDist = store.getUnifiedPushDistributor()
+        store.setPushServiceType(type)
+        store.setLastPushError("")
+        val next = PushManager.inspectStatus(app)
+        _uiState.update { it.copy(pushStatus = next) }
+        if (next.resolvedType == PushServiceType.UNIFIED_PUSH && next.selectedUnifiedPushDistributor.isNotBlank() &&
+            store.getUnifiedPushEndpoint().isBlank()
+        ) {
+            PushManager.requestUnifiedPushRegister(app, next.selectedUnifiedPushDistributor)
+        } else if (next.resolvedType == PushServiceType.IN_APP && prevDist.isNotBlank() && store.getUnifiedPushEndpoint().isNotBlank()) {
+            PushManager.requestUnifiedPushUnregister(app, prevDist)
+        }
+        syncPushRegistration(silent = true)
+    }
+
+    fun selectUnifiedPushDistributor(pkg: String) {
+        val prev = store.getUnifiedPushDistributor()
+        if (prev.isNotBlank() && prev != pkg) {
+            PushManager.requestUnifiedPushUnregister(app, prev)
+        }
+        store.setUnifiedPushEndpoint("")
+        store.setPushRelayRegistered(false)
+        PushManager.requestUnifiedPushRegister(app, pkg)
+        refreshPushStatus()
+        postNotice("Requested UnifiedPush registration from $pkg.")
+    }
+
+    fun savePushRelayConfig(rawUrl: String, rawSecret: String) {
+        if (!store.setPushRelayUrl(rawUrl)) {
+            postNotice("Relay URL must be a valid https:// URL.")
+            return
+        }
+        if (rawSecret.isNotBlank() && !store.setPushRelaySecret(rawSecret)) {
+            postNotice("Could not save push relay secret in Android Keystore.")
+            return
+        }
+        refreshPushStatus()
+        syncPushRegistration(silent = false)
+    }
+
+    fun clearPushRelaySecret() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(pushSyncing = true) }
+            PushManager.unregisterAndClearRelaySecret(app)
+            _uiState.update { it.copy(pushSyncing = false, pushStatus = PushManager.inspectStatus(app)) }
+            postNotice("Unregistered device and cleared push relay secret.")
+        }
+    }
+
+    fun syncPushRegistration(silent: Boolean = false) {
+        if (_uiState.value.pushSyncing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pushSyncing = true) }
+            val result = PushManager.syncRegistration(app)
+            _uiState.update {
+                it.copy(
+                    pushSyncing = false,
+                    pushStatus = PushManager.inspectStatus(app),
+                )
+            }
+            if (!silent) {
+                result.onSuccess { postNotice(it) }
+                    .onFailure { postNotice(it.message ?: "Push sync failed.") }
+            }
+        }
+    }
+
+    fun sendTestPush() {
+        if (_uiState.value.pushSyncing) return
+        if (!WorkflowNotifier.hasNotificationPermission(app)) {
+            postNotice("Grant notification permission in Android settings first.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(pushSyncing = true) }
+            val result = PushManager.sendTestPush(app)
+            _uiState.update { it.copy(pushSyncing = false, pushStatus = PushManager.inspectStatus(app)) }
+            result.onSuccess { postNotice(it) }
+                .onFailure { postNotice(it.message ?: "Test push failed.") }
+        }
     }
 
     fun setUpdateNotifyMode(mode: NotifyMode) {

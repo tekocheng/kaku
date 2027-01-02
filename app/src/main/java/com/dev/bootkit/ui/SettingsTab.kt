@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
@@ -30,7 +33,10 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tonality
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -52,13 +58,15 @@ import androidx.compose.ui.unit.dp
 import com.dev.bootkit.BuildConfig
 import com.dev.bootkit.data.model.AppUpdateInfo
 import com.dev.bootkit.data.model.NotifyMode
+import com.dev.bootkit.data.model.PushServiceType
+import com.dev.bootkit.data.model.PushStatusSnapshot
 import com.dev.bootkit.data.model.ThemePreference
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.notify.WorkflowNotifier
 import com.dev.bootkit.data.storage.BootkitStore
 import com.dev.bootkit.ui.theme.LocalBootkitSemanticColors
 
-private enum class SettingsModal { NONE, REPO, PAT, WORKFLOW_NOTIF, UPDATE_NOTIF, THEME }
+private enum class SettingsModal { NONE, REPO, PAT, PUSH_SERVICE, WORKFLOW_NOTIF, UPDATE_NOTIF, THEME }
 
 data class SettingsTabState(
     val repo: String,
@@ -67,6 +75,8 @@ data class SettingsTabState(
     val tokenChecking: Boolean,
     val workflowNotifyMode: NotifyMode,
     val updateNotifyMode: NotifyMode,
+    val pushStatus: PushStatusSnapshot,
+    val pushSyncing: Boolean,
     val themePreference: ThemePreference,
     val dynamicColor: Boolean,
     val updateInfo: AppUpdateInfo?,
@@ -149,6 +159,35 @@ fun SettingsTab(
 
         KitSectionLabel(text = "Notifications")
         KitPanel {
+            val ps = state.pushStatus
+            val pushBadgeLabel = when (ps.resolvedType) {
+                PushServiceType.GOOGLE_FCM -> if (ps.relayRegistered) "FCM" else "FCM setup"
+                PushServiceType.UNIFIED_PUSH -> if (ps.relayRegistered) "UnifiedPush" else "UP setup"
+                else -> "Polling"
+            }
+            val pushSubtitle = when {
+                ps.relayRegistered -> "${ps.selectedType.label} -> ${ps.resolvedType.label} (active)"
+                ps.selectedType == PushServiceType.AUTO -> "Auto -> ${ps.resolvedType.label}"
+                ps.selectedType != ps.resolvedType -> "${ps.selectedType.label} unavailable -> ${ps.resolvedType.label}"
+                else -> ps.resolvedType.label
+            }
+            KitMenuRow(
+                title = "Push service",
+                subtitle = pushSubtitle,
+                leadingIcon = Icons.Rounded.NotificationsActive,
+                onClick = {
+                    vm.refreshPushStatus()
+                    activeModal = SettingsModal.PUSH_SERVICE
+                },
+                trailing = {
+                    KitTag(
+                        label = pushBadgeLabel,
+                        containerColor = if (ps.relayRegistered) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (ps.relayRegistered) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
+            KitDivider(insetStart = 50.dp)
             KitMenuRow(
                 title = "Workflow alerts",
                 subtitle = when (state.workflowNotifyMode) {
@@ -372,6 +411,18 @@ fun SettingsTab(
                 },
             )
         }
+        SettingsModal.PUSH_SERVICE -> {
+            PushServiceSheet(
+                status = state.pushStatus,
+                syncing = state.pushSyncing,
+                onSelectType = vm::setPushServiceType,
+                onSelectDistributor = vm::selectUnifiedPushDistributor,
+                onSaveAndSync = vm::savePushRelayConfig,
+                onClearSecret = vm::clearPushRelaySecret,
+                onTestPush = vm::sendTestPush,
+                onDismiss = { activeModal = SettingsModal.NONE },
+            )
+        }
         SettingsModal.WORKFLOW_NOTIF -> {
             NotifyModeDialog(
                 title = "Workflow alerts",
@@ -443,6 +494,211 @@ fun SettingsTab(
                     TextButton(onClick = { activeModal = SettingsModal.NONE }) { Text("Close") }
                 },
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun PushServiceSheet(
+    status: PushStatusSnapshot,
+    syncing: Boolean,
+    onSelectType: (PushServiceType) -> Unit,
+    onSelectDistributor: (String) -> Unit,
+    onSaveAndSync: (relayUrl: String, relaySecret: String) -> Unit,
+    onClearSecret: () -> Unit,
+    onTestPush: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sem = LocalBootkitSemanticColors.current
+    var urlDraft by remember(status.relayUrl) { mutableStateOf(status.relayUrl) }
+    var secretDraft by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.background,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    "Push service type",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "Active transport: ${status.resolvedType.label}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            KitPanel(loading = syncing) {
+                PushServiceType.entries.forEachIndexed { idx, type ->
+                    if (idx > 0) KitDivider(insetStart = 50.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clickable { onSelectType(type) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        RadioButton(
+                            selected = status.selectedType == type,
+                            onClick = { onSelectType(type) },
+                        )
+                        Column(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
+                            Text(type.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                type.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            KitPanel {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "Device capabilities",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        KitTag(
+                            label = if (status.gmsAvailable) "GMS available" else "No GMS",
+                            containerColor = if (status.gmsAvailable) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (status.gmsAvailable) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        KitTag(
+                            label = if (status.firebaseConfigured) "Firebase ready" else "Firebase not bundled",
+                            containerColor = if (status.firebaseConfigured) sem.okContainer else sem.warningContainer,
+                            contentColor = if (status.firebaseConfigured) sem.onOkContainer else sem.onWarningContainer,
+                        )
+                        KitTag(
+                            label = if (status.unifiedPushDistributors.isNotEmpty()) {
+                                "UnifiedPush (${status.unifiedPushDistributors.size})"
+                            } else {
+                                "No UnifiedPush app"
+                            },
+                            containerColor = if (status.unifiedPushDistributors.isNotEmpty()) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = if (status.unifiedPushDistributors.isNotEmpty()) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (status.unifiedPushDistributors.isNotEmpty() &&
+                        (status.selectedType == PushServiceType.UNIFIED_PUSH || status.resolvedType == PushServiceType.UNIFIED_PUSH)
+                    ) {
+                        Text(
+                            "UnifiedPush distributor",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            status.unifiedPushDistributors.forEach { pkg ->
+                                FilterChip(
+                                    selected = status.selectedUnifiedPushDistributor == pkg,
+                                    onClick = { onSelectDistributor(pkg) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    label = { Text(pkg, style = MaterialTheme.typography.labelSmall) },
+                                )
+                            }
+                        }
+                    }
+                    if (status.registeredTokenPreview.isNotBlank()) {
+                        Text(
+                            "Endpoint: ${status.registeredTokenPreview}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            if (status.selectedType != PushServiceType.IN_APP) {
+                if (status.lastError.isNotBlank()) {
+                    KitNoticeBanner(
+                        message = status.lastError,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+                KitPanel {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "Push relay (Cloudflare Worker)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        OutlinedTextField(
+                            value = urlDraft,
+                            onValueChange = { urlDraft = it },
+                            label = { Text("Relay URL") },
+                            placeholder = { Text("https://tekocheng-lab.<sub...>.workers.dev") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = secretDraft,
+                            onValueChange = { secretDraft = it },
+                            label = { Text(if (status.hasRelaySecret) "Relay secret (saved; enter to replace)" else "Relay secret") },
+                            placeholder = { Text("BOOTKIT_PUSH_SECRET") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            KitPrimaryButton(
+                                text = if (syncing) "Syncing..." else "Save & sync",
+                                enabled = !syncing && urlDraft.isNotBlank() && (secretDraft.isNotBlank() || status.hasRelaySecret),
+                                onClick = {
+                                    onSaveAndSync(urlDraft, secretDraft)
+                                    secretDraft = ""
+                                },
+                            )
+                            KitTonalButton(
+                                text = "Test push",
+                                enabled = !syncing && status.relayRegistered,
+                                onClick = onTestPush,
+                            )
+                            if (status.hasRelaySecret) {
+                                KitQuietButton(
+                                    text = "Clear secret",
+                                    color = MaterialTheme.colorScheme.error,
+                                    onClick = onClearSecret,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

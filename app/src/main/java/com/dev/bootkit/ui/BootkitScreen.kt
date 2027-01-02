@@ -249,6 +249,8 @@ fun BootkitRoot(
         tokenChecking = state.tokenChecking,
         workflowNotifyMode = state.workflowNotifyMode,
         updateNotifyMode = state.updateNotifyMode,
+        pushStatus = state.pushStatus,
+        pushSyncing = state.pushSyncing,
         themePreference = state.themePreference,
         dynamicColor = state.dynamicColor,
         updateInfo = state.updateInfo,
