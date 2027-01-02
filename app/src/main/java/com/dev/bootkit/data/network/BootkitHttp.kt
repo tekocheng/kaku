@@ -14,14 +14,10 @@ data class BootkitHttpResponse(
     val code: Int,
     val finalUri: URI,
     val contentLength: Long,
-    private val headers: Map<String, List<String>>,
     private val bodyStream: InputStream?,
     private val connection: HttpURLConnection,
 ) : Closeable {
     val isSuccessful: Boolean get() = code in 200..299
-
-    fun header(name: String): String? =
-        headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
 
     fun inputStream(): InputStream? = bodyStream
 
@@ -150,12 +146,10 @@ object BootkitHttp {
             } else {
                 conn.errorStream
             }
-            val headerMap = conn.headerFields.filterKeys { it != null }.mapKeys { it.key!! }
             return BootkitHttpResponse(
                 code = code,
                 finalUri = currentUri,
                 contentLength = conn.contentLengthLong,
-                headers = headerMap,
                 bodyStream = stream,
                 connection = conn,
             )

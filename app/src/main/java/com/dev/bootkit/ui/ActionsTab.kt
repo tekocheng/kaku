@@ -502,8 +502,8 @@ private fun RunDetailSheet(
     onRerun: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    LaunchedEffect(run.id) {
-        if (jobs == null && !loadingJobs) onLoadJobs()
+    LaunchedEffect(run.id, run.updatedAt) {
+        if (!loadingJobs) onLoadJobs()
     }
     val active = run.status == "queued" || run.status == "in_progress" || run.status == "waiting"
     val isFailure = run.conclusion == "failure" || run.conclusion == "timed_out" || run.conclusion == "cancelled"
@@ -658,15 +658,21 @@ fun WorkflowDispatchDialog(
     isLoadingSchema: Boolean,
     schemaError: String?,
     onDismiss: () -> Unit,
-    onDispatch: (Map<String, String>) -> Unit,
+    onDispatch: (ref: String, inputs: Map<String, String>) -> Unit,
 ) {
+    var refInput by remember(workflow.fileName) { mutableStateOf("main") }
     val values = remember(workflow.fileName, workflow.inputs) {
         mutableStateMapOf<String, String>().apply {
             workflow.inputs.forEach { put(it.key, it.defaultValue) }
         }
     }
     val missingRequired = workflow.inputs.any { it.required && values[it.key].orEmpty().isBlank() }
-    val canConfirm = hasPat && !isLoadingSchema && schemaError.isNullOrBlank() && workflow.supportsDispatch && !missingRequired
+    val canConfirm = hasPat &&
+        !isLoadingSchema &&
+        schemaError.isNullOrBlank() &&
+        workflow.supportsDispatch &&
+        refInput.trim().isNotEmpty() &&
+        !missingRequired
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -699,6 +705,16 @@ fun WorkflowDispatchDialog(
                         message = "Read-only preview. Add a GitHub PAT in Settings to dispatch.",
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (workflow.supportsDispatch && schemaError.isNullOrBlank() && !isLoadingSchema) {
+                    OutlinedTextField(
+                        value = refInput,
+                        onValueChange = { refInput = it },
+                        label = { Text("Branch / ref") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 when {
@@ -829,7 +845,7 @@ fun WorkflowDispatchDialog(
                             }
                         }
                     }
-                    onDispatch(payload)
+                    onDispatch(refInput.trim(), payload)
                 },
             ) {
                 Text("Dispatch workflow")

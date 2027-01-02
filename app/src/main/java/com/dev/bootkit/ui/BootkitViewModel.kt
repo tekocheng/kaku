@@ -1,9 +1,13 @@
 package com.dev.bootkit.ui
 
 import android.app.Application
+import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -578,8 +582,8 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
 
     fun downloadReleaseAsset(asset: ReleaseAsset, expectedSha256: String, flashAfter: Boolean) {
         if (_uiState.value.activeDownloadName != null) return
-        val dir = File(app.cacheDir, "downloads").apply { mkdirs() }
-        val safeName = asset.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val dir = downloadsCacheDir().apply { mkdirs() }
+        val safeName = sanitizeFileName(asset.name, "release-asset.bin")
         val dest = File(dir, safeName)
         val token = store.getGitHubPat()
         viewModelScope.launch {
@@ -607,6 +611,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 if (flashAfter && safeName.endsWith(".zip", ignoreCase = true)) {
                     val insp = FlashEngine.inspectZip(downloaded, expected.ifBlank { null })
                     if (!insp.hasUpdateBinary) {
+                        downloaded.delete()
                         postNotice("Downloaded ${asset.name}, but it is not an AnyKernel3 ZIP.")
                         return@onSuccess
                     }
@@ -621,7 +626,14 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 } else {
-                    postNotice("Downloaded ${asset.name} (${actual.take(12)}...).")
+                    val savedLabel = runCatching { saveToPublicDownloads(downloaded, safeName) }
+                        .onSuccess { downloaded.delete() }
+                        .getOrNull()
+                    if (savedLabel != null) {
+                        postNotice("Saved to $savedLabel (${actual.take(12)}...).")
+                    } else {
+                        postNotice("Could not export ${asset.name} to Downloads.")
+                    }
                 }
             }.onFailure { exc ->
                 _uiState.update { it.copy(activeDownloadName = null, downloadProgress = 0f) }
@@ -743,11 +755,12 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         it.copy(dispatchDialogWorkflow = null, dispatchSchemaLoading = false, dispatchSchemaError = null)
     }
 
-    fun dispatchWorkflow(wf: WorkflowDefinition, inputs: Map<String, String>) {
+    fun dispatchWorkflow(wf: WorkflowDefinition, inputs: Map<String, String>, ref: String = "main") {
         val repo = _uiState.value.repo
         val token = store.getGitHubPat()
+        val cleanRef = ref.trim().ifBlank { "main" }
         viewModelScope.launch {
-            runCatching { github.dispatchWorkflow(repo, token, wf.fileName, inputs) }
+            runCatching { github.dispatchWorkflow(repo, token, wf.fileName, inputs, ref = cleanRef) }
                 .onSuccess {
                     dismissDispatchDialog()
                     if (_uiState.value.workflowNotifyMode == NotifyMode.ALWAYS) {
@@ -934,7 +947,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             mkdirs()
             listFiles()?.forEach { it.delete() }
         }
-        val apkFile = File(dir, info.apkName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+        val apkFile = File(dir, sanitizeFileName(info.apkName, "Bootkit-update.apk"))
         viewModelScope.launch {
             _uiState.update { it.copy(updateDownloading = true, updateError = null) }
             runCatching {
@@ -978,7 +991,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                     if (c.moveToFirst()) c.getString(0) else null
                 }?.takeIf { it.isNotBlank() } ?: fallbackName
                 val dir = File(app.cacheDir, "picked").apply { mkdirs() }
-                val dest = File(dir, displayName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
+                val dest = File(dir, sanitizeFileName(displayName, fallbackName))
                 resolver.openInputStream(uri)?.use { inp ->
                     dest.outputStream().use { out ->
                         val buf = ByteArray(65536)
@@ -1066,6 +1079,56 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    @Suppress("DEPRECATION")
+    private suspend fun saveToPublicDownloads(sourceFile: File, fileName: String): String =
+        withContext(Dispatchers.IO) {
+            val mime = when {
+                fileName.endsWith(".zip", ignoreCase = true) -> "application/zip"
+                else -> "application/octet-stream"
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = app.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Bootkit")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IOException("Could not create Downloads entry.")
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { inp -> inp.copyTo(out, bufferSize = 65536) }
+                        out.flush()
+                    } ?: throw IOException("Could not open Downloads output stream.")
+                    val done = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                } catch (t: Throwable) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw t
+                }
+                "Downloads/Bootkit/$fileName"
+            } else {
+                val publicDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "Bootkit",
+                )
+                val targetDir = if ((publicDir.exists() || publicDir.mkdirs()) && publicDir.canWrite()) {
+                    publicDir
+                } else {
+                    File(app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: app.filesDir, "Bootkit").apply { mkdirs() }
+                }
+                val target = File(targetDir, fileName)
+                sourceFile.inputStream().use { inp ->
+                    target.outputStream().use { out ->
+                        inp.copyTo(out, bufferSize = 65536)
+                        out.flush()
+                    }
+                }
+                target.absolutePath
+            }
+        }
+
     private fun nowMs(): Long = SystemClock.elapsedRealtime()
 
     private fun postNotice(msg: String) {
@@ -1079,5 +1142,13 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
 
         fun isRefreshStale(lastSyncMs: Long, nowMs: Long, ttlMs: Long): Boolean =
             lastSyncMs <= 0L || (nowMs - lastSyncMs) >= ttlMs
+
+        fun sanitizeFileName(raw: String, fallback: String = "file"): String {
+            val cleaned = raw.trim()
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .replace(Regex("\\.{2,}"), "_")
+                .trim('.', '_', '-')
+            return cleaned.ifEmpty { fallback }.take(128)
+        }
     }
 }

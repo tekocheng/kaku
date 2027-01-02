@@ -570,6 +570,16 @@ private fun ReleaseCard(
                         },
                     )
                 }
+                item.badges
+                    .filter { it != item.sourceLabel && it != item.managerLabel && !it.startsWith("KMI", ignoreCase = true) }
+                    .forEach { badge ->
+                        val isBeta = badge.equals("Beta", ignoreCase = true)
+                        KitTag(
+                            label = badge,
+                            containerColor = if (isBeta) sem.warningContainer else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (isBeta) sem.onWarningContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
                 if (assetCount > 0) {
                     KitTag(
                         label = "$assetCount file${if (assetCount == 1) "" else "s"}",

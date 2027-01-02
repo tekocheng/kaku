@@ -520,7 +520,8 @@ class GitHubClient {
                 it.name.endsWith(".apk", ignoreCase = true) && isAllowedReleaseDownloadUrl(it.downloadUrl, appRepo)
             }
             val isNewer = if (releaseVersionCode != null && releaseVersionCode > 0) {
-                releaseVersionCode > currentVersionCode
+                releaseVersionCode > currentVersionCode ||
+                    (releaseVersionCode == currentVersionCode && ReleaseParser.compareSemver(currentVersion, latestVer) < 0)
             } else {
                 ReleaseParser.compareSemver(currentVersion, latestVer) < 0
             }

@@ -50,7 +50,7 @@ Browses releases from the configured repository (`tekocheng/kernel-builder` by d
 
 - Auto-filters by detected ROM source (AOSPA, Bianca, Evolution X, PixelOS, LineageOS, crDroid, InfinityX, Lunaris, Bouquet, Melt) when matching releases exist, with live search across tags, `uname`, and asset names.
 - Parses release audit markers and notes for `uname`, KMI status, SUSFS/NoMount badges, and per-asset SHA-256 hashes.
-- Downloads assets with progress (512 MiB cap), discards mismatches when a SHA-256 hash is available, and hands verified AnyKernel3 ZIPs straight into the flash confirmation dialog.
+- Downloads assets with progress (512 MiB cap), discards mismatches when a SHA-256 hash is available, exports standalone downloads to `Downloads/Bootkit/`, and hands verified AnyKernel3 ZIPs straight into the flash confirmation dialog.
 - Supports deleting release assets or releases (and optionally their git tags) when a PAT with `Contents: Read & write` is configured, while blocking protected internal tags.
 
 ### Actions
@@ -133,7 +133,7 @@ app/src/
 │   │   │   └── storage/   # BootkitStore (prefs + Android Keystore AES-256-GCM vault)
 │   │   └── ui/
 │   │       ├── theme/     # Sumi-Kohaku palette, semantic colors, shape scale
-│   │       └── *.kt       # BootkitViewModel, BootkitScreen, OpeningSplash, 4 tabs
+│   │       └── *.kt       # BootkitViewModel, BootkitScreen, KitComponents, BootkitDialogs, 4 tabs
 │   └── res/               # Adaptive/monochrome icons, FileProvider paths, themes
 └── test/
     └── java/com/dev/bootkit/

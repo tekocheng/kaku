@@ -14,8 +14,10 @@ import com.dev.bootkit.data.notify.WorkflowNotifier
 import com.dev.bootkit.data.parser.ReleaseParser
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -127,8 +129,11 @@ class BootkitStore(context: Context) {
         return runCatching {
             val key = getOrCreateSecretKey()
             decryptAesGcm(encoded, key, KEY_GITHUB_PAT)
-        }.getOrElse {
-            vaultPrefs.edit().remove(KEY_GITHUB_PAT).apply()
+        }.getOrElse { exc ->
+            // Only wipe on permanent corruption; keep secret intact across transient Keystore lock errors.
+            if (exc is IllegalArgumentException || exc is AEADBadTagException || exc is InvalidKeyException) {
+                vaultPrefs.edit().remove(KEY_GITHUB_PAT).apply()
+            }
             ""
         }
     }

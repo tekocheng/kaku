@@ -23,8 +23,18 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.HttpURLConnection
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class BootkitCoreTest {
     @Test
@@ -110,7 +120,7 @@ class BootkitCoreTest {
         assertEquals("AOSPA", item.sourceLabel)
         assertEquals("KernelSU-Next", item.managerLabel)
         assertEquals("5.10.226-calcite-698847589bf0", item.uname)
-        assertEquals("a".repeat(64), item.primarySha256)
+        assertEquals("a".repeat(64), item.shaMap["KSU-Next.zip"])
         assertTrue("SUSFS" in item.badges)
         assertTrue("KMI OK" in item.badges)
     }
@@ -224,6 +234,31 @@ class BootkitCoreTest {
         assertTrue(onCi!!.isUpdateAvailable)
         assertTrue(onCi.isPrerelease)
         assertEquals("v1.0.1-ci.2.bbbbbbb", onCi.tagName)
+
+        // Same versionCode CI -> Stable upgrade must still be offered via semver tie-break.
+        val sameCodeStable = GitHubRelease(
+            id = 4L,
+            tagName = "v1.0.2",
+            body = "<!-- version-code:19 -->",
+            prerelease = false,
+            assets = listOf(ReleaseAsset(id = 14L, name = "Bootkit-v1.0.2.apk", size = 100L, downloadUrl = "https://github.com/$repo/releases/download/v1.0.2/Bootkit-v1.0.2.apk")),
+        )
+        val upgradeFromCi = GitHubClient.selectAppUpdateCandidate(
+            listOf(sameCodeStable),
+            "1.0.2-ci.6.37ae8ef",
+            19,
+            repo,
+            UpdateChannel.STABLE,
+        )?.second
+        assertTrue(upgradeFromCi!!.isUpdateAvailable)
+        val alreadyOnStable = GitHubClient.selectAppUpdateCandidate(
+            listOf(sameCodeStable),
+            "1.0.2",
+            19,
+            repo,
+            UpdateChannel.STABLE,
+        )?.second
+        assertFalse(alreadyOnStable!!.isUpdateAvailable)
 
         val key = UpdateNotifier.notificationKey(UpdateChannel.CI, onCi)
         assertTrue(UpdateNotifier.shouldNotifyUpdate(UpdateChannel.CI, onCi, ""))
@@ -353,5 +388,113 @@ class BootkitCoreTest {
         assertTrue(entries[0].isPrerelease)
         assertEquals("- Harden AK3 fd 3", entries[0].notes)
         assertEquals("https://github.com/tekocheng/bootkit/releases/tag/v1.0.2-ci.5.b85e43c", entries[0].releaseUrl)
+
+        assertEquals("fallback.zip", BootkitViewModel.sanitizeFileName("..", "fallback.zip"))
+        assertEquals("fallback.zip", BootkitViewModel.sanitizeFileName(".", "fallback.zip"))
+        assertEquals("evil.zip", BootkitViewModel.sanitizeFileName("../evil.zip", "fallback.zip"))
+        assertEquals("KSU-Next.zip", BootkitViewModel.sanitizeFileName("KSU-Next.zip", "fallback.zip"))
+    }
+
+    @Test
+    fun inspectBootImageAndZipIntegrityAndHttpRedirectWork() {
+        val bootFile = File.createTempFile("bootkit-boot-", ".img")
+        try {
+            val buf = ByteArray(8192 + 64)
+            "ANDROID!".toByteArray(Charsets.US_ASCII).copyInto(buf, 0)
+            val le = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
+            le.putInt(8, 4096) // kernel_size
+            le.putInt(12, 0) // ramdisk_size
+            val osPacked = ((15 shl 14) shl 11) or ((26 shl 4) or 1) // Android 15.0.0, 2026-01
+            le.putInt(16, osPacked)
+            le.putInt(40, 3) // header_version v3
+            "console=ttyMSM0".toByteArray(Charsets.US_ASCII).copyInto(buf, 44)
+            "Linux version 6.6.42-android15 (clang)\u0000KernelSU SUSFS".toByteArray(Charsets.US_ASCII).copyInto(buf, 4096)
+            "AVBf".toByteArray(Charsets.US_ASCII).copyInto(buf, 8192)
+            bootFile.writeBytes(buf)
+
+            val insp = kotlinx.coroutines.runBlocking { FlashEngine.inspectBootImage(bootFile, "boot.img") }
+            assertTrue(insp.ok)
+            assertEquals("ANDROID!", insp.magic)
+            assertEquals(3, insp.headerVersion)
+            assertEquals("15.0.0", insp.osVersion)
+            assertEquals("2026-01", insp.securityPatch)
+            assertEquals("console=ttyMSM0", insp.cmdline)
+            assertEquals("Linux version 6.6.42-android15 (clang)", insp.kernelVersionBanner)
+            assertTrue(insp.hasAvbFooter)
+            assertTrue("KernelSU" in insp.detectedPatches)
+            assertTrue("SUSFS" in insp.detectedPatches)
+            assertEquals(64, insp.sha256.length)
+        } finally {
+            bootFile.delete()
+        }
+
+        val validZip = File.createTempFile("bootkit-ak3-", ".zip")
+        val missingBinZip = File.createTempFile("bootkit-nobin-", ".zip")
+        val corruptZip = File.createTempFile("bootkit-corrupt-", ".zip")
+        try {
+            ZipOutputStream(validZip.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("META-INF/com/google/android/update-binary"))
+                zos.write("#!/sbin/sh\necho ok\n".toByteArray())
+                zos.closeEntry()
+            }
+            assertNull(FlashEngine.validateAnyKernelZipIntegrity(validZip))
+
+            ZipOutputStream(missingBinZip.outputStream()).use { zos ->
+                zos.putNextEntry(ZipEntry("README.txt"))
+                zos.write("hello".toByteArray())
+                zos.closeEntry()
+            }
+            assertNotNull(FlashEngine.validateAnyKernelZipIntegrity(missingBinZip))
+
+            corruptZip.writeBytes("not a zip".toByteArray())
+            assertNotNull(FlashEngine.validateAnyKernelZipIntegrity(corruptZip))
+        } finally {
+            validZip.delete()
+            missingBinZip.delete()
+            corruptZip.delete()
+        }
+
+        val hopHeaders = mutableListOf<Map<String, String>>()
+        val hopMethods = mutableListOf<String>()
+        BootkitHttp.execute(
+            url = "https://api.github.com/start",
+            method = "POST",
+            headers = mapOf("Authorization" to "Bearer secret", "Cookie" to "sid=1", "Accept" to "*/*"),
+            jsonBody = "{}",
+            connectionFactory = { uri ->
+                val isFirst = uri.host == "api.github.com"
+                object : HttpURLConnection(uri.toURL()) {
+                    private val props = linkedMapOf<String, String>()
+                    override fun disconnect() {}
+                    override fun usingProxy(): Boolean = false
+                    override fun connect() {}
+                    override fun setRequestProperty(key: String?, value: String?) {
+                        if (key != null && value != null) props[key] = value
+                    }
+                    override fun getRequestProperty(key: String?): String? =
+                        props.entries.firstOrNull { it.key.equals(key, ignoreCase = true) }?.value
+                    override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+                    override fun getResponseCode(): Int {
+                        hopHeaders += props.toMap()
+                        hopMethods += requestMethod
+                        return if (isFirst) 303 else 200
+                    }
+                    override fun getHeaderField(name: String?): String? =
+                        if (isFirst && name.equals("Location", ignoreCase = true)) {
+                            "https://objects.githubusercontent.com/blob"
+                        } else null
+                    override fun getInputStream(): InputStream = ByteArrayInputStream("ok".toByteArray())
+                }
+            },
+        ).use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("objects.githubusercontent.com", resp.finalUri.host)
+            assertEquals("ok", BootkitHttp.readBoundedString(resp, 1024L, "test"))
+        }
+        assertEquals(listOf("POST", "GET"), hopMethods)
+        assertEquals("Bearer secret", hopHeaders[0]["Authorization"])
+        assertNull(hopHeaders[1]["Authorization"])
+        assertNull(hopHeaders[1]["Cookie"])
+        assertEquals("*/*", hopHeaders[1]["Accept"])
     }
 }

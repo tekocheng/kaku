@@ -568,9 +568,8 @@ object FlashEngine {
                     val name = parts[2].trim()
                     val path = parts[3].trim()
                     val size = parts[4].trim().toLongOrNull() ?: 0L
-                    val isSlotted = parts.getOrNull(5)?.trim() != "0" && (slot == "_a" || slot == "_b")
                     if (name.isEmpty() || path.isEmpty()) continue
-                    val info = SlotPartitionInfo(name, path, size, isSlotted)
+                    val info = SlotPartitionInfo(name, path, size)
                     when {
                         slot == "_a" && seenA.add(name) -> slotA += info
                         slot == "_b" && seenB.add(name) -> slotB += info
@@ -736,7 +735,12 @@ object FlashEngine {
         }
         val safeDev = sanitizeCodename(codename)
         val safePrefix = sanitizeBackupFilePrefix(filePrefix)
-        val destDir = "/sdcard/${safeDev}-kernel-backup"
+        // Match listBackups() storage search order so --mount-master writes where restore scans.
+        val baseDir = RootShell.runCapture(
+            "for b in /data/media/0 /sdcard /storage/emulated/0; do [ -d \"\$b\" ] && { echo \"\$b\"; break; }; done",
+            timeoutSeconds = 6L,
+        ).firstOrNull()?.trim()?.takeIf { it.startsWith("/") } ?: "/sdcard"
+        val destDir = "$baseDir/${safeDev}-kernel-backup"
         var failed = 0
         var succeeded = 0
         for (raw in partitions) {

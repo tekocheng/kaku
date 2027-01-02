@@ -16,7 +16,7 @@ android {
         applicationId = "com.dev.bootkit"
         minSdk = 26
         targetSdk = 35
-        versionCode = overrideVersionCode ?: 2
+        versionCode = overrideVersionCode ?: 20
         versionName = overrideVersionName ?: baseVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

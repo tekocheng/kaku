@@ -44,7 +44,6 @@ data class SlotPartitionInfo(
     val name: String,
     val blockPath: String,
     val sizeBytes: Long,
-    val isSlotted: Boolean,
 )
 
 data class SlotBootStatus(
@@ -128,7 +127,6 @@ data class ReleaseAsset(
     val id: Long = 0L,
     val name: String = "",
     val size: Long = 0L,
-    @SerialName("download_count") val downloadCount: Int = 0,
     @SerialName("browser_download_url") val downloadUrl: String = "",
 )
 
@@ -174,7 +172,6 @@ data class ReleaseViewItem(
     val managerLabel: String,
     val uname: String,
     val shaMap: Map<String, String>,
-    val primarySha256: String,
     val kmiStatus: String,
     val badges: List<String>,
     val cleanNotes: String,

@@ -1,7 +1,6 @@
 package com.dev.bootkit.data.parser
 
 import com.dev.bootkit.data.model.GitHubRelease
-import com.dev.bootkit.data.model.ReleaseAsset
 import com.dev.bootkit.data.model.ReleaseAuditMarker
 import com.dev.bootkit.data.model.ReleaseViewItem
 import kotlinx.serialization.json.Json
@@ -201,16 +200,6 @@ object ReleaseParser {
         }
     }
 
-    fun pickPrimaryAsset(rel: GitHubRelease): ReleaseAsset? {
-        val zips = rel.assets.filter { a ->
-            val low = a.name.lowercase(Locale.US)
-            low.endsWith(".zip") && !low.startsWith("restore-boot-")
-        }
-        return zips.firstOrNull { !it.name.lowercase(Locale.US).startsWith("nomount-") }
-            ?: zips.firstOrNull()
-            ?: rel.assets.firstOrNull { it.name.lowercase(Locale.US).endsWith(".img") }
-    }
-
     fun toViewItem(rel: GitHubRelease): ReleaseViewItem {
         val body = rel.body.orEmpty()
         val marker = parseAuditMarker(body)
@@ -218,8 +207,6 @@ object ReleaseParser {
         val managerLabel = detectManagerLabel(rel, marker, sourceLabel)
         val uname = parseUnameFromBody(body)
         val shaMap = parseShaMap(body)
-        val primary = pickPrimaryAsset(rel)
-        val primarySha = primary?.let { shaMap[it.name].orEmpty() }.orEmpty()
         val kmiStatus = marker?.entries?.firstNotNullOfOrNull { it.kmi?.status?.takeIf(String::isNotBlank) }.orEmpty()
         val badges = buildList {
             add(sourceLabel)
@@ -237,7 +224,6 @@ object ReleaseParser {
             managerLabel = managerLabel,
             uname = uname,
             shaMap = shaMap,
-            primarySha256 = primarySha,
             kmiStatus = kmiStatus,
             badges = badges,
             cleanNotes = stripMarkers(body),
