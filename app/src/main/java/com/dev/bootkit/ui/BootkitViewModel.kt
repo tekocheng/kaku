@@ -23,7 +23,6 @@ import com.dev.bootkit.data.model.DeviceInfo
 import com.dev.bootkit.data.model.FlashZipInspection
 import com.dev.bootkit.data.model.ImageHeaderCheck
 import com.dev.bootkit.data.model.NotifyMode
-import com.dev.bootkit.data.model.PushServiceType
 import com.dev.bootkit.data.model.PushStatusSnapshot
 import com.dev.bootkit.data.model.RebootTarget
 import com.dev.bootkit.data.model.ReleaseAsset
@@ -116,7 +115,6 @@ data class BootkitUiState(
     val updateChannel: UpdateChannel = UpdateChannel.STABLE,
     val updateNotifyMode: NotifyMode = NotifyMode.OFF,
     val pushStatus: PushStatusSnapshot = PushStatusSnapshot(),
-    val pushSyncing: Boolean = false,
 
     val deviceLoading: Boolean = true,
     val device: DeviceInfo = DeviceInfo(),
@@ -182,7 +180,15 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
     private var lastChangelogSyncMs: Long = 0L
     private var pushSyncJob: Job? = null
     private var pushSyncPending: Boolean = false
-    private var pushSyncAnnounce: Boolean = false
+
+    private val initialNotifyMode: NotifyMode = run {
+        val wf = store.getWorkflowNotifyMode()
+        val up = store.getUpdateNotifyMode()
+        val unified = if (wf != NotifyMode.OFF || up != NotifyMode.OFF) NotifyMode.ALWAYS else NotifyMode.OFF
+        if (wf != unified) store.setWorkflowNotifyMode(unified)
+        if (up != unified) store.setUpdateNotifyMode(unified)
+        unified
+    }
 
     private val _uiState = MutableStateFlow(
         BootkitUiState(
@@ -190,9 +196,9 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             hasPat = store.getGitHubPat().isNotBlank(),
             themePreference = store.getThemePreference(),
             dynamicColor = store.isDynamicColorEnabled(),
-            workflowNotifyMode = store.getWorkflowNotifyMode(),
+            workflowNotifyMode = initialNotifyMode,
             updateChannel = store.getUpdateChannel(),
-            updateNotifyMode = store.getUpdateNotifyMode(),
+            updateNotifyMode = initialNotifyMode,
             pushStatus = PushManager.inspectStatus(application),
         ),
     )
@@ -205,11 +211,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             PushManager.statusChanged.collect { refreshPushStatus() }
         }
-        if (_uiState.value.pushStatus.resolvedType == PushServiceType.GOOGLE_FCM &&
-            !_uiState.value.pushStatus.fcmActive
-        ) {
-            syncPushRegistration(silent = true)
-        }
+        syncPushRegistration()
         refreshDevice()
         if (_uiState.value.updateNotifyMode != NotifyMode.OFF) {
             checkAppUpdate(silent = true, notifyIfFound = true)
@@ -220,8 +222,14 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         isForeground = active
         if (active) {
             refreshPushStatus()
+            val cur = _uiState.value
+            if ((cur.workflowNotifyMode == NotifyMode.ALWAYS || cur.updateNotifyMode == NotifyMode.ALWAYS) &&
+                cur.pushStatus.fcmAvailable && !cur.pushStatus.fcmActive
+            ) {
+                syncPushRegistration()
+            }
             autoRefreshCurrentTab()
-            if (_uiState.value.updateNotifyMode != NotifyMode.OFF &&
+            if (cur.updateNotifyMode != NotifyMode.OFF &&
                 updateCheckJob?.isActive != true &&
                 isRefreshStale(lastUpdateCheckMs, nowMs(), UPDATE_REFRESH_TTL_MS)
             ) {
@@ -606,7 +614,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                                 inputs = buildPromoteWorkflowInputs(action.tagName),
                             )
                         }.onSuccess {
-                            if (_uiState.value.workflowNotifyMode == NotifyMode.ALWAYS) {
+                            if (_uiState.value.workflowNotifyMode == NotifyMode.ALWAYS && !_uiState.value.pushStatus.fcmActive) {
                                 WorkflowMonitorWorker.scheduleFollowUp(app)
                             }
                             lastReleasesSyncMs = 0L
@@ -799,15 +807,22 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setWorkflowCategoryFilter(cat: String) = _uiState.update { it.copy(workflowCategoryFilter = cat) }
 
-    fun setWorkflowNotifyMode(mode: NotifyMode) {
+    fun setNotificationsEnabled(enabled: Boolean) {
+        val mode = if (enabled) NotifyMode.ALWAYS else NotifyMode.OFF
         store.setWorkflowNotifyMode(mode)
+        store.setUpdateNotifyMode(mode)
         WorkflowMonitorWorker.syncSchedule(app, mode)
-        _uiState.update { it.copy(workflowNotifyMode = mode) }
-        if (mode != NotifyMode.OFF && _uiState.value.runs.isNotEmpty()) {
+        UpdateMonitorWorker.syncSchedule(app, mode)
+        _uiState.update { it.copy(workflowNotifyMode = mode, updateNotifyMode = mode) }
+        if (enabled && _uiState.value.runs.isNotEmpty()) {
             store.applyWorkflowTransitions(_uiState.value.repo, _uiState.value.runs)
         }
         syncForegroundPoll()
-        postNotice("Workflow notifications: ${mode.label}.")
+        syncPushRegistration()
+        if (enabled) {
+            checkAppUpdate(silent = true, notifyIfFound = true)
+        }
+        postNotice(if (enabled) "Notifications enabled." else "Notifications disabled.")
     }
 
     fun refreshActions() {
@@ -918,7 +933,7 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
             runCatching { github.dispatchWorkflow(repo, token, wf.fileName, inputs, ref = cleanRef) }
                 .onSuccess {
                     dismissDispatchDialog()
-                    if (_uiState.value.workflowNotifyMode == NotifyMode.ALWAYS) {
+                    if (_uiState.value.workflowNotifyMode == NotifyMode.ALWAYS && !_uiState.value.pushStatus.fcmActive) {
                         WorkflowMonitorWorker.scheduleFollowUp(app)
                     }
                     postNotice("Dispatched ${wf.displayName}.")
@@ -1000,8 +1015,8 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
                 runsError = null,
             )
         }
-        if (store.isFcmTopicsSynced() || _uiState.value.pushStatus.resolvedType == PushServiceType.GOOGLE_FCM) {
-            syncPushRegistration(silent = true)
+        if (store.isFcmTopicsSynced() || _uiState.value.workflowNotifyMode == NotifyMode.ALWAYS) {
+            syncPushRegistration()
         }
         postNotice("Repository saved: $clean")
     }
@@ -1044,8 +1059,8 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         updateCheckJob?.cancel()
         updateCheckJob = null
         _uiState.update { it.copy(updateChannel = channel, updateChecking = false, updateInfo = null, updateError = null) }
-        if (store.isFcmTopicsSynced() || _uiState.value.pushStatus.resolvedType == PushServiceType.GOOGLE_FCM) {
-            syncPushRegistration(silent = true)
+        if (store.isFcmTopicsSynced() || _uiState.value.updateNotifyMode == NotifyMode.ALWAYS) {
+            syncPushRegistration()
         }
         postNotice("Update channel: ${channel.label}.")
     }
@@ -1054,62 +1069,21 @@ class BootkitViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(pushStatus = PushManager.inspectStatus(app)) }
     }
 
-    fun setPushServiceType(type: PushServiceType) {
-        store.setPushServiceType(type)
-        store.setLastPushError("")
-        _uiState.update { it.copy(pushStatus = PushManager.inspectStatus(app)) }
-        syncPushRegistration(silent = true)
-    }
-
-    fun syncPushRegistration(silent: Boolean = false) {
-        if (!silent) pushSyncAnnounce = true
+    private fun syncPushRegistration() {
         if (pushSyncJob?.isActive == true) {
             pushSyncPending = true
             return
         }
         pushSyncJob = viewModelScope.launch {
-            _uiState.update { it.copy(pushSyncing = true) }
             try {
-                var lastResult: Result<String>
                 do {
                     pushSyncPending = false
-                    lastResult = PushManager.syncRegistration(app)
+                    PushManager.syncRegistration(app)
                     _uiState.update { it.copy(pushStatus = PushManager.inspectStatus(app)) }
                 } while (pushSyncPending)
-                if (pushSyncAnnounce) {
-                    pushSyncAnnounce = false
-                    lastResult.onSuccess { postNotice(it) }
-                        .onFailure { postNotice(it.message ?: "Push sync failed.") }
-                }
             } finally {
-                pushSyncAnnounce = false
-                _uiState.update { it.copy(pushSyncing = false, pushStatus = PushManager.inspectStatus(app)) }
+                _uiState.update { it.copy(pushStatus = PushManager.inspectStatus(app)) }
             }
-        }
-    }
-
-    fun sendTestPush() {
-        if (_uiState.value.pushSyncing) return
-        if (!WorkflowNotifier.hasNotificationPermission(app)) {
-            postNotice("Grant notification permission in Android settings first.")
-            return
-        }
-        viewModelScope.launch {
-            _uiState.update { it.copy(pushSyncing = true) }
-            val result = PushManager.sendTestPush(app)
-            _uiState.update { it.copy(pushSyncing = false, pushStatus = PushManager.inspectStatus(app)) }
-            result.onSuccess { postNotice(it) }
-                .onFailure { postNotice(it.message ?: "Test push failed.") }
-        }
-    }
-
-    fun setUpdateNotifyMode(mode: NotifyMode) {
-        store.setUpdateNotifyMode(mode)
-        UpdateMonitorWorker.syncSchedule(app, mode)
-        _uiState.update { it.copy(updateNotifyMode = mode) }
-        postNotice("Update notifications: ${mode.label}.")
-        if (mode != NotifyMode.OFF) {
-            checkAppUpdate(silent = true, notifyIfFound = true)
         }
     }
 

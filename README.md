@@ -63,7 +63,7 @@ Splits recent workflow runs and repository workflows into a segmented switcher.
 
 ### Settings & Security
 
-- Stores the target `owner/repo` slug, theme and dynamic color preference, push service mode (`Auto`, `Google FCM`, `In-App`), workflow alert mode, and app update channel/alert mode.
+- Stores the target `owner/repo` slug, theme and dynamic color preference, a single Notifications toggle (automatic Google FCM topics with WorkManager fallback), and app update channel.
 - Encrypts the GitHub PAT locally using Android Keystore AES-256-GCM (256-bit key with randomized IV and AAD) with `android:allowBackup="false"`.
 - Enforces HTTPS-only requests in `BootkitHttp`, rejects URLs with userinfo credentials, caps response sizes, and strips `Authorization`, `Proxy-Authorization`, and `Cookie` headers on cross-origin redirects.
 - Cleans up `/data/adb/bootkit/tmp` (and empty parent staging directories) after every flash and clears picked document caches automatically.

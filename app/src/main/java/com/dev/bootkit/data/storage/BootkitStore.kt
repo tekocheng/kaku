@@ -6,7 +6,6 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.dev.bootkit.data.model.NotifyMode
-import com.dev.bootkit.data.model.PushServiceType
 import com.dev.bootkit.data.model.ThemePreference
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.model.WorkflowRunSummary
@@ -93,15 +92,6 @@ class BootkitStore(context: Context) {
         prefs.edit().putString(KEY_LAST_NOTIFIED_UPDATE, key).apply()
     }
 
-    fun getPushServiceType(): PushServiceType {
-        val raw = prefs.getString(KEY_PUSH_SERVICE_TYPE, PushServiceType.AUTO.name).orEmpty()
-        return PushServiceType.entries.firstOrNull { it.name == raw } ?: PushServiceType.AUTO
-    }
-
-    fun setPushServiceType(type: PushServiceType) {
-        prefs.edit().putString(KEY_PUSH_SERVICE_TYPE, type.name).apply()
-    }
-
     fun getSubscribedFcmTopics(): Set<String> =
         prefs.getStringSet(KEY_FCM_TOPICS, emptySet())?.toSet().orEmpty()
 
@@ -113,12 +103,6 @@ class BootkitStore(context: Context) {
 
     fun setFcmTopicsSynced(synced: Boolean) {
         prefs.edit().putBoolean(KEY_FCM_TOPICS_SYNCED, synced).apply()
-    }
-
-    fun getLastPushError(): String = prefs.getString(KEY_PUSH_LAST_ERROR, "").orEmpty()
-
-    fun setLastPushError(msg: String) {
-        prefs.edit().putString(KEY_PUSH_LAST_ERROR, msg.trim().take(240)).apply()
     }
 
     @SuppressLint("ApplySharedPref")
@@ -241,8 +225,6 @@ class BootkitStore(context: Context) {
         private const val KEY_UPDATE_CHANNEL = "update_channel"
         private const val KEY_UPDATE_NOTIFY_MODE = "update_notify_mode"
         private const val KEY_LAST_NOTIFIED_UPDATE = "last_notified_update"
-        private const val KEY_PUSH_SERVICE_TYPE = "push_service_type"
-        private const val KEY_PUSH_LAST_ERROR = "push_last_error"
         private const val KEY_FCM_TOPICS = "fcm_topics"
         private const val KEY_FCM_TOPICS_SYNCED = "fcm_topics_synced"
         private const val KEY_GITHUB_PAT = "github_pat"

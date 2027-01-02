@@ -101,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dev.bootkit.BuildConfig
 import com.dev.bootkit.R
+import com.dev.bootkit.data.model.NotifyMode
 import com.dev.bootkit.data.model.RebootTarget
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -247,10 +248,9 @@ fun BootkitRoot(
         hasPat = state.hasPat,
         tokenStatus = state.tokenStatus,
         tokenChecking = state.tokenChecking,
-        workflowNotifyMode = state.workflowNotifyMode,
-        updateNotifyMode = state.updateNotifyMode,
-        pushStatus = state.pushStatus,
-        pushSyncing = state.pushSyncing,
+        notificationsEnabled = state.workflowNotifyMode == NotifyMode.ALWAYS ||
+            state.updateNotifyMode == NotifyMode.ALWAYS,
+        fcmActive = state.pushStatus.fcmActive,
         themePreference = state.themePreference,
         dynamicColor = state.dynamicColor,
         updateInfo = state.updateInfo,

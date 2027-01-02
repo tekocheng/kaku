@@ -15,20 +15,9 @@ enum class NotifyMode(val label: String) {
     ALWAYS("Always"),
 }
 
-enum class PushServiceType(val label: String, val description: String) {
-    AUTO("Auto", "Use Google FCM when available, otherwise In-App polling."),
-    GOOGLE_FCM("Google FCM", "Instant push via GMS / microG topics (automatic, no relay needed)."),
-    IN_APP("In-App (Polling)", "Local foreground and WorkManager polling with no push server."),
-}
-
 data class PushStatusSnapshot(
-    val selectedType: PushServiceType = PushServiceType.AUTO,
-    val resolvedType: PushServiceType = PushServiceType.IN_APP,
-    val gmsAvailable: Boolean = false,
-    val firebaseConfigured: Boolean = false,
-    val subscribedTopics: List<String> = emptyList(),
+    val fcmAvailable: Boolean = false,
     val fcmActive: Boolean = false,
-    val lastError: String = "",
 )
 
 enum class UpdateChannel(val label: String, val description: String) {

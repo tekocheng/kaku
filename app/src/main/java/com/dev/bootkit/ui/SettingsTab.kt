@@ -9,8 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -25,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Palette
@@ -43,7 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,26 +50,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dev.bootkit.BuildConfig
 import com.dev.bootkit.data.model.AppUpdateInfo
-import com.dev.bootkit.data.model.NotifyMode
-import com.dev.bootkit.data.model.PushServiceType
-import com.dev.bootkit.data.model.PushStatusSnapshot
 import com.dev.bootkit.data.model.ThemePreference
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.notify.WorkflowNotifier
 import com.dev.bootkit.data.storage.BootkitStore
 import com.dev.bootkit.ui.theme.LocalBootkitSemanticColors
 
-private enum class SettingsModal { NONE, REPO, PAT, PUSH_SERVICE, WORKFLOW_NOTIF, UPDATE_NOTIF, THEME }
+private enum class SettingsModal { NONE, REPO, PAT, THEME }
 
 data class SettingsTabState(
     val repo: String,
     val hasPat: Boolean,
     val tokenStatus: String?,
     val tokenChecking: Boolean,
-    val workflowNotifyMode: NotifyMode,
-    val updateNotifyMode: NotifyMode,
-    val pushStatus: PushStatusSnapshot,
-    val pushSyncing: Boolean,
+    val notificationsEnabled: Boolean,
+    val fcmActive: Boolean,
     val themePreference: ThemePreference,
     val dynamicColor: Boolean,
     val updateInfo: AppUpdateInfo?,
@@ -91,36 +82,23 @@ fun SettingsTab(
     val sem = LocalBootkitSemanticColors.current
     val bottomClearance = LocalBottomBarPadding.current
     var activeModal by remember { mutableStateOf(SettingsModal.NONE) }
-    var pendingPermTarget by rememberSaveable { mutableStateOf<String?>(null) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val encoded = pendingPermTarget
-        pendingPermTarget = null
-        if (granted && encoded != null) {
-            val (scope, modeName) = encoded.split(':', limit = 2).let {
-                if (it.size == 2) it[0] to it[1] else "" to ""
-            }
-            val mode = NotifyMode.entries.firstOrNull { it.name == modeName }
-            if (mode != null) {
-                when (scope) {
-                    "WF" -> vm.setWorkflowNotifyMode(mode)
-                    "UP" -> vm.setUpdateNotifyMode(mode)
-                }
-            }
-        } else if (!granted) {
+        if (granted) {
+            vm.setNotificationsEnabled(true)
+        } else {
             vm.notifyUser("Notification permission denied.")
         }
     }
 
-    val runWithNotificationPermission: (scope: String, mode: NotifyMode, action: () -> Unit) -> Unit = { scope, mode, action ->
-        if (mode != NotifyMode.OFF &&
+    val onToggleNotifications: (Boolean) -> Unit = { enabled ->
+        if (enabled &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !WorkflowNotifier.hasNotificationPermission(context)
         ) {
-            pendingPermTarget = "$scope:${mode.name}"
             notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            action()
+            vm.setNotificationsEnabled(enabled)
         }
     }
 
@@ -156,82 +134,19 @@ fun SettingsTab(
 
         KitSectionLabel(text = "Notifications")
         KitPanel {
-            val ps = state.pushStatus
-            val pushBadgeLabel = when (ps.resolvedType) {
-                PushServiceType.GOOGLE_FCM -> if (ps.fcmActive) "FCM" else "FCM sync"
-                else -> "Polling"
-            }
-            val pushSubtitle = when {
-                ps.fcmActive -> "${ps.selectedType.label} -> ${ps.resolvedType.label} (active)"
-                ps.selectedType == PushServiceType.AUTO -> "Auto -> ${ps.resolvedType.label}"
-                ps.selectedType != ps.resolvedType -> "${ps.selectedType.label} unavailable -> ${ps.resolvedType.label}"
-                else -> ps.resolvedType.label
-            }
             KitMenuRow(
-                title = "Push service",
-                subtitle = pushSubtitle,
-                leadingIcon = Icons.Rounded.NotificationsActive,
-                onClick = {
-                    vm.refreshPushStatus()
-                    activeModal = SettingsModal.PUSH_SERVICE
-                },
-                trailing = {
-                    KitTag(
-                        label = pushBadgeLabel,
-                        containerColor = if (ps.fcmActive) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (ps.fcmActive) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-            )
-            KitDivider(insetStart = 50.dp)
-            KitMenuRow(
-                title = "Workflow alerts",
-                subtitle = when (state.workflowNotifyMode) {
-                    NotifyMode.OFF -> "Disabled"
-                    NotifyMode.FOREGROUND -> "While app is open"
-                    NotifyMode.ALWAYS -> if (ps.fcmActive) "Instant FCM + background fallback" else "Foreground + 15m background poll"
+                title = "Notifications",
+                subtitle = when {
+                    !state.notificationsEnabled -> "Workflow completions and app updates"
+                    state.fcmActive -> "Workflows & updates · Google FCM"
+                    else -> "Workflows & updates · background checks"
                 },
                 leadingIcon = Icons.Rounded.NotificationsNone,
-                onClick = { activeModal = SettingsModal.WORKFLOW_NOTIF },
+                onClick = { onToggleNotifications(!state.notificationsEnabled) },
                 trailing = {
-                    KitTag(
-                        label = state.workflowNotifyMode.label,
-                        containerColor = if (state.workflowNotifyMode == NotifyMode.OFF) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                        contentColor = if (state.workflowNotifyMode == NotifyMode.OFF) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
-                    )
-                },
-            )
-            KitDivider(insetStart = 50.dp)
-            KitMenuRow(
-                title = "App update alerts",
-                subtitle = when (state.updateNotifyMode) {
-                    NotifyMode.OFF -> "Disabled"
-                    NotifyMode.FOREGROUND -> "Check on launch"
-                    NotifyMode.ALWAYS -> if (ps.fcmActive) "Instant FCM + 6h fallback check" else "Launch + 6h background check"
-                },
-                leadingIcon = Icons.Rounded.SystemUpdate,
-                onClick = { activeModal = SettingsModal.UPDATE_NOTIF },
-                trailing = {
-                    KitTag(
-                        label = state.updateNotifyMode.label,
-                        containerColor = if (state.updateNotifyMode == NotifyMode.OFF) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        },
-                        contentColor = if (state.updateNotifyMode == NotifyMode.OFF) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
+                    Switch(
+                        checked = state.notificationsEnabled,
+                        onCheckedChange = onToggleNotifications,
                     )
                 },
             )
@@ -407,52 +322,6 @@ fun SettingsTab(
                 },
             )
         }
-        SettingsModal.PUSH_SERVICE -> {
-            PushServiceSheet(
-                status = state.pushStatus,
-                syncing = state.pushSyncing,
-                onSelectType = vm::setPushServiceType,
-                onSyncTopics = { vm.syncPushRegistration(silent = false) },
-                onTestPush = vm::sendTestPush,
-                onDismiss = { activeModal = SettingsModal.NONE },
-            )
-        }
-        SettingsModal.WORKFLOW_NOTIF -> {
-            NotifyModeDialog(
-                title = "Workflow alerts",
-                selected = state.workflowNotifyMode,
-                descriptionOf = { mode ->
-                    when (mode) {
-                        NotifyMode.OFF -> "Do not post workflow completion notifications."
-                        NotifyMode.FOREGROUND -> "Notify while Bootkit is open and runs are active."
-                        NotifyMode.ALWAYS -> "Foreground alerts plus 15-minute WorkManager checks."
-                    }
-                },
-                onSelect = { mode ->
-                    activeModal = SettingsModal.NONE
-                    runWithNotificationPermission("WF", mode) { vm.setWorkflowNotifyMode(mode) }
-                },
-                onDismiss = { activeModal = SettingsModal.NONE },
-            )
-        }
-        SettingsModal.UPDATE_NOTIF -> {
-            NotifyModeDialog(
-                title = "App update alerts",
-                selected = state.updateNotifyMode,
-                descriptionOf = { mode ->
-                    when (mode) {
-                        NotifyMode.OFF -> "Do not post app update notifications."
-                        NotifyMode.FOREGROUND -> "Check when Bootkit opens."
-                        NotifyMode.ALWAYS -> "Check on launch and every 6 hours via WorkManager."
-                    }
-                },
-                onSelect = { mode ->
-                    activeModal = SettingsModal.NONE
-                    runWithNotificationPermission("UP", mode) { vm.setUpdateNotifyMode(mode) }
-                },
-                onDismiss = { activeModal = SettingsModal.NONE },
-            )
-        }
         SettingsModal.THEME -> {
             AlertDialog(
                 onDismissRequest = { activeModal = SettingsModal.NONE },
@@ -490,192 +359,4 @@ fun SettingsTab(
             )
         }
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PushServiceSheet(
-    status: PushStatusSnapshot,
-    syncing: Boolean,
-    onSelectType: (PushServiceType) -> Unit,
-    onSyncTopics: () -> Unit,
-    onTestPush: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val sem = LocalBootkitSemanticColors.current
-
-    KitModalSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.padding(horizontal = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                "Push service type",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                "Active transport: ${status.resolvedType.label}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        KitPanel(loading = syncing) {
-            PushServiceType.entries.forEachIndexed { idx, type ->
-                if (idx > 0) KitDivider(insetStart = 50.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp)
-                        .clickable { onSelectType(type) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    RadioButton(
-                        selected = status.selectedType == type,
-                        onClick = { onSelectType(type) },
-                    )
-                    Column(modifier = Modifier.padding(top = 8.dp, end = 8.dp)) {
-                        Text(type.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text(
-                            type.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
-        KitPanel {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    "Device capabilities",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    KitTag(
-                        label = if (status.gmsAvailable) "GMS available" else "No GMS",
-                        containerColor = if (status.gmsAvailable) sem.okContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (status.gmsAvailable) sem.onOkContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    KitTag(
-                        label = if (status.firebaseConfigured) "Firebase ready" else "Firebase not bundled",
-                        containerColor = if (status.firebaseConfigured) sem.okContainer else sem.warningContainer,
-                        contentColor = if (status.firebaseConfigured) sem.onOkContainer else sem.onWarningContainer,
-                    )
-                }
-            }
-        }
-
-        if (status.lastError.isNotBlank() && status.selectedType != PushServiceType.IN_APP) {
-            KitNoticeBanner(
-                message = status.lastError,
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            )
-        }
-
-        if (status.resolvedType == PushServiceType.GOOGLE_FCM) {
-            KitPanel {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        "Google FCM topics (automatic)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        "Zero-config instant alerts via FCM topic broadcast.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (status.subscribedTopics.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            status.subscribedTopics.forEach { topic ->
-                                KitTag(
-                                    label = topic,
-                                    containerColor = sem.okContainer,
-                                    contentColor = sem.onOkContainer,
-                                )
-                            }
-                        }
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        KitPrimaryButton(
-                            text = if (syncing) "Syncing..." else if (status.fcmActive) "Re-sync topics" else "Activate FCM",
-                            enabled = !syncing,
-                            onClick = onSyncTopics,
-                        )
-                        KitTonalButton(
-                            text = "Test alert",
-                            enabled = !syncing && status.fcmActive,
-                            onClick = onTestPush,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NotifyModeDialog(
-    title: String,
-    selected: NotifyMode,
-    descriptionOf: (NotifyMode) -> String,
-    onSelect: (NotifyMode) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, fontWeight = FontWeight.SemiBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                NotifyMode.entries.forEach { mode ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 52.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelect(mode) }
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        RadioButton(
-                            selected = selected == mode,
-                            onClick = { onSelect(mode) },
-                        )
-                        Column(modifier = Modifier.padding(top = 10.dp)) {
-                            Text(mode.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                            Text(
-                                descriptionOf(mode),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
 }

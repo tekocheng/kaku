@@ -5,7 +5,6 @@ import com.dev.bootkit.data.flash.RootShell
 import com.dev.bootkit.data.model.GitHubRelease
 import com.dev.bootkit.data.model.GitHubWorkflowsResponse
 import com.dev.bootkit.data.model.NotifyMode
-import com.dev.bootkit.data.model.PushServiceType
 import com.dev.bootkit.data.model.ReleaseAsset
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.model.WorkflowInputType
@@ -531,28 +530,7 @@ class BootkitCoreTest {
     }
 
     @Test
-    fun pushManagerResolvesModesAndParsesPayloads() {
-        assertEquals(
-            PushServiceType.GOOGLE_FCM,
-            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = true, firebaseConfigured = true),
-        )
-        assertEquals(
-            PushServiceType.IN_APP,
-            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = true, firebaseConfigured = false),
-        )
-        assertEquals(
-            PushServiceType.IN_APP,
-            PushManager.resolveEffectiveService(PushServiceType.AUTO, gmsAvailable = false, firebaseConfigured = false),
-        )
-        assertEquals(
-            PushServiceType.IN_APP,
-            PushManager.resolveEffectiveService(PushServiceType.GOOGLE_FCM, gmsAvailable = true, firebaseConfigured = false),
-        )
-        assertEquals(
-            PushServiceType.IN_APP,
-            PushManager.resolveEffectiveService(PushServiceType.IN_APP, gmsAvailable = true, firebaseConfigured = true),
-        )
-
+    fun pushManagerParsesPayloadsAndTopics() {
         val wfMsg = PushManager.parsePushPayloadMap(
             mapOf(
                 "type" to "workflow_run",
@@ -577,7 +555,7 @@ class BootkitCoreTest {
         assertFalse(PushManager.shouldDeliverPush("app_update", NotifyMode.ALWAYS, NotifyMode.FOREGROUND, "1.0.2", "v1.0.3"))
         assertFalse(PushManager.shouldDeliverPush("app_update", NotifyMode.OFF, NotifyMode.ALWAYS, "1.0.2", "v1.0.2"))
         assertTrue(PushManager.shouldDeliverPush("app_update", NotifyMode.OFF, NotifyMode.ALWAYS, "1.0.2", "v1.0.3"))
-        assertTrue(PushManager.shouldDeliverPush("test", NotifyMode.OFF, NotifyMode.OFF, "1.0.2", ""))
+        assertFalse(PushManager.shouldDeliverPush("test", NotifyMode.ALWAYS, NotifyMode.ALWAYS, "1.0.2", ""))
 
         assertEquals("bootkit_wf_tekocheng_kernel-builder", PushManager.fcmRepoTopic("tekocheng/kernel-builder"))
         assertEquals("", PushManager.fcmRepoTopic("invalid"))

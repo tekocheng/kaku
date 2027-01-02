@@ -10,7 +10,6 @@ import com.dev.bootkit.BuildConfig
 import com.dev.bootkit.MainActivity
 import com.dev.bootkit.R
 import com.dev.bootkit.data.model.NotifyMode
-import com.dev.bootkit.data.model.PushServiceType
 import com.dev.bootkit.data.model.PushStatusSnapshot
 import com.dev.bootkit.data.model.UpdateChannel
 import com.dev.bootkit.data.model.WorkflowRunSummary
@@ -44,7 +43,6 @@ data class IncomingPushMessage(
 )
 
 object PushManager {
-    private const val TEST_NOTIFICATION_ID = 4209
     private val syncMutex = Mutex()
 
     private val _statusChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -62,34 +60,15 @@ object PushManager {
         FirebaseApp.getApps(context).isNotEmpty()
     }.getOrDefault(false)
 
-    fun resolveEffectiveService(
-        preferred: PushServiceType,
-        gmsAvailable: Boolean,
-        firebaseConfigured: Boolean,
-    ): PushServiceType = when (preferred) {
-        PushServiceType.AUTO, PushServiceType.GOOGLE_FCM ->
-            if (gmsAvailable && firebaseConfigured) PushServiceType.GOOGLE_FCM else PushServiceType.IN_APP
-        PushServiceType.IN_APP -> PushServiceType.IN_APP
-    }
-
     fun inspectStatus(context: Context): PushStatusSnapshot {
         val store = BootkitStore(context)
-        val preferred = store.getPushServiceType()
-        val gms = isGmsAvailable(context)
-        val fb = isFirebaseConfigured(context)
-        val resolved = resolveEffectiveService(preferred, gms, fb)
-        val subscribedTopics = store.getSubscribedFcmTopics().sorted()
-        val active = resolved == PushServiceType.GOOGLE_FCM &&
-            store.isFcmTopicsSynced() &&
-            subscribedTopics.isNotEmpty()
+        val canUseFcm = isGmsAvailable(context) && isFirebaseConfigured(context)
+        val enabled = store.getWorkflowNotifyMode() == NotifyMode.ALWAYS ||
+            store.getUpdateNotifyMode() == NotifyMode.ALWAYS
+        val active = enabled && canUseFcm && store.isFcmTopicsSynced() && store.getSubscribedFcmTopics().isNotEmpty()
         return PushStatusSnapshot(
-            selectedType = preferred,
-            resolvedType = resolved,
-            gmsAvailable = gms,
-            firebaseConfigured = fb,
-            subscribedTopics = subscribedTopics,
+            fcmAvailable = canUseFcm,
             fcmActive = active,
-            lastError = store.getLastPushError(),
         )
     }
 
@@ -131,17 +110,22 @@ object PushManager {
     suspend fun syncRegistration(context: Context): Result<String> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             val store = BootkitStore(context)
-            val status = inspectStatus(context)
-            if (status.resolvedType != PushServiceType.GOOGLE_FCM) {
+            val enabled = store.getWorkflowNotifyMode() == NotifyMode.ALWAYS ||
+                store.getUpdateNotifyMode() == NotifyMode.ALWAYS
+            val canUseFcm = isGmsAvailable(context) && isFirebaseConfigured(context)
+            if (!enabled || !canUseFcm) {
                 clearFcmTopics(context, store)
-                store.setLastPushError("")
                 notifyStatusChanged()
-                return@withLock Result.success("Using In-App polling (no push server needed).")
+                return@withLock Result.success("FCM inactive.")
             }
 
             val desired = buildSet {
-                fcmRepoTopic(store.getTargetRepo()).takeIf(String::isNotBlank)?.let(::add)
-                addAll(fcmAppTopics(store.getUpdateChannel()))
+                if (store.getWorkflowNotifyMode() == NotifyMode.ALWAYS) {
+                    fcmRepoTopic(store.getTargetRepo()).takeIf(String::isNotBlank)?.let(::add)
+                }
+                if (store.getUpdateNotifyMode() == NotifyMode.ALWAYS) {
+                    addAll(fcmAppTopics(store.getUpdateChannel()))
+                }
             }
             val failed = mutableListOf<String>()
             desired.forEach { topic ->
@@ -149,36 +133,16 @@ object PushManager {
             }
             if (failed.isNotEmpty()) {
                 store.setFcmTopicsSynced(false)
-                val msg = "Could not subscribe to FCM topic(s): ${failed.joinToString(", ")}."
-                store.setLastPushError(msg)
                 notifyStatusChanged()
-                return@withLock Result.failure(IOException(msg))
+                return@withLock Result.failure(IOException("Could not subscribe to FCM topic(s): ${failed.joinToString(", ")}."))
             }
             val stale = store.getSubscribedFcmTopics() - desired
             stale.forEach { topic -> updateFcmTopicSubscription(topic, subscribe = false) }
             store.setSubscribedFcmTopics(desired)
             store.setFcmTopicsSynced(true)
-            store.setLastPushError("")
             notifyStatusChanged()
             Result.success("Subscribed to ${desired.size} Google FCM topic(s).")
         }
-    }
-
-    suspend fun sendTestPush(context: Context): Result<String> = withContext(Dispatchers.IO) {
-        val store = BootkitStore(context)
-        val status = inspectStatus(context)
-        if (!status.fcmActive) {
-            return@withContext Result.failure(IOException("Activate Google FCM topics first."))
-        }
-        dispatchIncomingPush(
-            context,
-            IncomingPushMessage(
-                type = "test",
-                title = "Bootkit Google FCM active",
-                body = "Subscribed to ${status.subscribedTopics.size} topic(s) for ${store.getTargetRepo()}.",
-            ),
-        )
-        Result.success("Posted test notification (FCM topics active).")
     }
 
     fun parsePushPayloadMap(data: Map<String, String>): IncomingPushMessage? {
@@ -214,7 +178,6 @@ object PushManager {
         "workflow_run" -> workflowNotifyMode == NotifyMode.ALWAYS
         "app_update" -> updateNotifyMode == NotifyMode.ALWAYS &&
             (tag.isBlank() || ReleaseParser.compareSemver(currentVersion, tag) < 0)
-        "test" -> true
         else -> false
     }
 
@@ -277,20 +240,6 @@ object PushManager {
                     actionLabel = "Open release",
                     actionUrl = msg.url,
                     highPriority = false,
-                )
-            }
-            "test" -> {
-                WorkflowNotifier.ensureChannel(context)
-                postPushNotification(
-                    context = context,
-                    channelId = WorkflowNotifier.CHANNEL_ID,
-                    notificationId = TEST_NOTIFICATION_ID,
-                    title = msg.title,
-                    body = msg.body,
-                    openTab = UpdateNotifier.SETTINGS_TAB_INDEX,
-                    actionLabel = "",
-                    actionUrl = "",
-                    highPriority = true,
                 )
             }
         }
